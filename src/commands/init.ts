@@ -5,6 +5,7 @@ import { copyAmpSettings } from '../core/amp-utils.js';
 import { addToolToConfig, loadConfig, saveConfig } from '../core/config.js';
 import { discoverTool } from '../core/discovery.js';
 import { executeTest } from '../core/executor.js';
+import { setupModels } from '../core/model-catalog.js';
 import { info, success, warn } from '../ui/logger.js';
 import {
   createSpinner,
@@ -21,7 +22,9 @@ function buildToolConfig(
   return {
     binary: binaryPath,
     readOnly: { level: adapter.readOnly.level },
-    ...(id === 'gemini' || id === 'codex' ? { timeout: 900 } : {}),
+    ...(id === 'gemini' || id === 'codex' || id === 'antigravity'
+      ? { timeout: 900 }
+      : {}),
   };
 }
 
@@ -78,8 +81,9 @@ export function registerInitCommand(program: Command): void {
             continue;
           }
 
-          for (const model of adapter.models) {
+          for (const model of adapter.models.filter((m) => m.recommended)) {
             const cid = model.compoundId ?? compoundId(adapter.id, model.id);
+            if (Object.hasOwn(config.tools, cid)) continue;
             const toolConfig = {
               ...buildToolConfig(adapter.id, adapter, discovery.path!),
               adapter: adapter.id,
@@ -169,7 +173,10 @@ export function registerInitCommand(program: Command): void {
 
       for (const id of selectedIds) {
         const d = discoveries.find((x) => x.adapter.id === id)!;
-        const models = await selectModels(id, d.adapter.models);
+        const models = await selectModels(
+          id,
+          setupModels(d.adapter, d.discovery.path),
+        );
 
         for (const model of models) {
           const cid = model.compoundId ?? compoundId(id, model.id);

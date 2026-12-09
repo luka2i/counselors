@@ -1,7 +1,12 @@
 import { copyFileSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { isBuiltInTool, resolveAdapter } from '../adapters/index.js';
-import { loadConfig, loadProjectConfig, mergeConfigs } from '../core/config.js';
+import {
+  defaultToolIds,
+  loadConfig,
+  loadProjectConfig,
+  mergeConfigs,
+} from '../core/config.js';
 import { gatherContext } from '../core/context.js';
 import { safeWriteFile } from '../core/fs-utils.js';
 import {
@@ -135,7 +140,7 @@ export async function resolveTools(
     const dedupedExplicit = explicitToolIds.filter((id) => !groupSet.has(id));
     toolIds = [...groupToolIds, ...dedupedExplicit];
   } else {
-    toolIds = Object.keys(config.tools);
+    toolIds = defaultToolIds(config);
   }
 
   if (toolIds.length === 0) {

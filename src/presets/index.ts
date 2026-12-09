@@ -5,6 +5,10 @@ import { parse as parseYaml } from 'yaml';
 import type { PresetDefinition } from './types.js';
 import { PresetDefinitionSchema } from './types.js';
 
+declare const __BUNDLED_PRESETS__: Record<string, string>;
+const embedded =
+  typeof __BUNDLED_PRESETS__ === 'undefined' ? undefined : __BUNDLED_PRESETS__;
+
 function findPackageRoot(): string {
   let dir = dirname(fileURLToPath(import.meta.url));
   while (dir !== dirname(dir)) {
@@ -63,6 +67,14 @@ export function resolvePreset(input: string): PresetDefinition {
     return parsePresetYaml(content, filePath);
   }
 
+  if (embedded) {
+    if (Object.hasOwn(embedded, input))
+      return parsePresetYaml(embedded[input], input);
+    throw new Error(
+      `Unknown preset "${input}". Available presets: ${getPresetNames().join(', ')}`,
+    );
+  }
+
   const dir = builtinPresetsDir();
   const filePath = join(dir, `${input}.yml`);
   if (!existsSync(filePath)) {
@@ -76,6 +88,7 @@ export function resolvePreset(input: string): PresetDefinition {
 }
 
 export function getPresetNames(): string[] {
+  if (embedded) return Object.keys(embedded).sort();
   const dir = builtinPresetsDir();
   if (!existsSync(dir)) return [];
   return readdirSync(dir)

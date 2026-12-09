@@ -57,6 +57,7 @@ export interface ToolListEntry {
   id: string;
   binary: string;
   args?: string[];
+  optIn?: boolean;
 }
 
 export function formatToolList(
@@ -70,13 +71,15 @@ export function formatToolList(
   const lines: string[] = ['', 'Configured tools:', ''];
   for (const t of tools) {
     if (!verbose) {
-      lines.push(`  \x1b[1m${t.id}\x1b[0m (${t.binary})`);
+      lines.push(
+        `  \x1b[1m${t.id}\x1b[0m (${t.binary})${t.optIn ? ' [opt-in]' : ''}`,
+      );
       continue;
     }
 
     const bold = '\x1b[1m';
     const reset = '\x1b[0m';
-    lines.push(`  ${bold}${t.id}${reset}`);
+    lines.push(`  ${bold}${t.id}${reset}${t.optIn ? ' [opt-in]' : ''}`);
 
     const raw = t.args ?? [];
     const quote = (a: string) => (a.includes(' ') ? `"${a}"` : a);

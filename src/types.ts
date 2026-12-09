@@ -17,6 +17,7 @@ export const ToolConfigSchema = z.object({
   timeout: z.number().optional(),
   stdin: z.boolean().optional(),
   custom: z.boolean().optional(),
+  optIn: z.boolean().optional(),
 });
 
 export type ToolConfig = z.infer<typeof ToolConfigSchema>;
@@ -33,7 +34,7 @@ export const ConfigSchema = z.object({
       maxContextKb: z.number().default(50),
       maxParallel: z.number().default(4),
     })
-    .default({}),
+    .prefault({}),
   tools: z.record(z.string(), ToolConfigSchema).default({}),
   groups: z.record(z.string(), z.array(z.string())).default({}),
 });
@@ -111,8 +112,12 @@ export interface ToolAdapter {
   buildInvocation(req: RunRequest): Invocation;
   parseResult?(result: ExecResult): Partial<ToolReport>;
   /** Return the effective read-only level for a specific tool configuration.
-   *  Adapters override this when certain models have weaker enforcement. */
-  getEffectiveReadOnlyLevel?(toolConfig: ToolConfig): ReadOnlyLevel;
+   *  Adapters override this when certain models have weaker enforcement;
+   *  BaseAdapter's default just returns `readOnly.level`. Not optional —
+   *  every real adapter extends BaseAdapter, so this is always callable;
+   *  callers (e.g. doctor) should call it directly rather than falling back
+   *  to `.readOnly.level`, which skips any dynamic downgrade. */
+  getEffectiveReadOnlyLevel(toolConfig: ToolConfig): ReadOnlyLevel;
 }
 
 // ── Discovery ──

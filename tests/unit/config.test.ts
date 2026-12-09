@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   addGroupToConfig,
   addToolToConfig,
+  defaultToolIds,
   getConfiguredGroups,
   getConfiguredTools,
   loadConfig,
@@ -548,4 +549,15 @@ describe('addGroupToConfig / removeGroupFromConfig', () => {
     expect(removed.groups.smart).toBeUndefined();
     expect(getConfiguredGroups(removed)).not.toContain('smart');
   });
+});
+
+it('keeps opt-in profiles available without including them in implicit fan-out', () => {
+  const cfg = loadConfig('/missing-counselors-opt-in-fixture');
+  const tool = { binary: 'codex', readOnly: { level: 'enforced' as const } };
+  expect(
+    defaultToolIds({
+      ...cfg,
+      tools: { normal: tool, selected: { ...tool, optIn: true } },
+    }),
+  ).toEqual(['normal']);
 });

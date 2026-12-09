@@ -1,6 +1,6 @@
 import type { Command } from 'commander';
 import { resolveAdapter } from '../../adapters/index.js';
-import { loadConfig } from '../../core/config.js';
+import { defaultToolIds, loadConfig } from '../../core/config.js';
 import { executeTest } from '../../core/executor.js';
 import type { TestResult } from '../../types.js';
 import { error, info } from '../../ui/logger.js';
@@ -13,8 +13,7 @@ export function registerTestCommand(program: Command): void {
     .action(async (toolIds: string[]) => {
       const config = loadConfig();
 
-      const idsToTest =
-        toolIds.length > 0 ? toolIds : Object.keys(config.tools);
+      const idsToTest = toolIds.length > 0 ? toolIds : defaultToolIds(config);
 
       if (idsToTest.length === 0) {
         error('No tools configured. Run "counselors init" first.');

@@ -1,19 +1,23 @@
 import type { ToolAdapter, ToolConfig } from '../types.js';
 import { AmpAdapter } from './amp.js';
+import { AntigravityAdapter } from './antigravity.js';
 import { ClaudeAdapter } from './claude.js';
 import { CodexAdapter } from './codex.js';
 import { CustomAdapter } from './custom.js';
 import { GeminiAdapter } from './gemini.js';
+import { GrokAdapter } from './grok.js';
 
 const builtInAdapters: Record<string, () => ToolAdapter> = {
   claude: () => new ClaudeAdapter(),
   codex: () => new CodexAdapter(),
   gemini: () => new GeminiAdapter(),
+  grok: () => new GrokAdapter(),
   amp: () => new AmpAdapter(),
+  antigravity: () => new AntigravityAdapter(),
 };
 
 export function getAdapter(id: string, config?: ToolConfig): ToolAdapter {
-  if (builtInAdapters[id]) {
+  if (Object.hasOwn(builtInAdapters, id)) {
     return builtInAdapters[id]();
   }
   if (config) {
@@ -29,7 +33,7 @@ export function getAllBuiltInAdapters(): ToolAdapter[] {
 }
 
 export function isBuiltInTool(id: string): boolean {
-  return id in builtInAdapters;
+  return Object.hasOwn(builtInAdapters, id);
 }
 
 export function getBuiltInToolIds(): string[] {

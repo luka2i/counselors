@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { VERSION } from '../constants.js';
+import { RELEASE_TARBALL, VERSION } from '../constants.js';
 import {
   detectInstallation,
   getStandaloneAssetName,
@@ -17,18 +17,17 @@ const METHOD_LABEL: Record<string, string> = {
 };
 
 const INSTALL_SCRIPT =
-  'curl -fsSL https://github.com/aarondfrancis/counselors/raw/main/install.sh | bash';
+  'curl -fsSL https://github.com/luka2i/counselors/raw/main/install.sh | bash';
 const MANUAL_UPGRADE_OPTIONS = [
-  'brew upgrade counselors',
-  'npm install -g counselors@latest',
-  'pnpm add -g counselors@latest',
-  'yarn global add counselors@latest',
+  `npm install -g ${RELEASE_TARBALL}`,
+  `pnpm add -g ${RELEASE_TARBALL}`,
+  `yarn global add ${RELEASE_TARBALL}`,
   INSTALL_SCRIPT,
 ] as const;
 const FORCE_NOTE =
   'If this is a standalone install in a non-standard location, re-run with --force.';
 const SKILL_TEMPLATE_HISTORY_URL =
-  'https://github.com/aarondfrancis/counselors/commits/main/src/commands/skill.ts';
+  'https://github.com/luka2i/counselors/commits/main/src/commands/skill.ts';
 
 function printSkillUpdateGuidance(): void {
   info('');

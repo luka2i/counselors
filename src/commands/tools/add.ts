@@ -12,6 +12,7 @@ import { copyAmpSettings } from '../../core/amp-utils.js';
 import { addToolToConfig, loadConfig, saveConfig } from '../../core/config.js';
 import { discoverTool, findBinary } from '../../core/discovery.js';
 import { executeTest } from '../../core/executor.js';
+import { setupModels } from '../../core/model-catalog.js';
 import type { ReadOnlyLevel, ToolConfig } from '../../types.js';
 import { error, info, success, warn } from '../../ui/logger.js';
 import { createSpinner, formatTestResults } from '../../ui/output.js';
@@ -116,7 +117,10 @@ async function addBuiltInTool(
     return;
   }
 
-  const selectedModel = await selectModelDetails(toolId, adapter.models);
+  const selectedModel = await selectModelDetails(
+    toolId,
+    setupModels(adapter, discovery.path),
+  );
 
   let extraFlags: string[] | undefined;
   let defaultName: string;
@@ -339,7 +343,9 @@ async function collectCustomConfig(
 export function registerAddCommand(program: Command): void {
   program
     .command('add [tool]')
-    .description('Add a tool (claude, codex, gemini, amp, or custom)')
+    .description(
+      'Add a tool (claude, codex, gemini, amp, antigravity, grok, or custom)',
+    )
     .action(async (toolId?: string) => {
       const config = loadConfig();
 

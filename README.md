@@ -1,10 +1,10 @@
 # counselors
 
-By [Aaron Francis](https://aaronfrancis.com), creator of [Faster.dev](https://faster.dev) and [Solo](https://soloterm.com).
+An independently maintained fork of [Counselors by Aaron Francis](https://github.com/aarondfrancis/counselors), maintained by [luka2i](https://github.com/luka2i). The Antigravity adapter was contributed by [Kiruna Labs](https://github.com/aarondfrancis/counselors/pull/44) to the Counselors ecosystem.
 
 Fan out prompts to multiple AI coding agents in parallel.
 
-`counselors` dispatches the same prompt to Claude, Codex, Gemini, Amp, or custom tools simultaneously, collects their responses, and writes everything to a structured output directory.
+`counselors` dispatches the same prompt to Claude, Codex, Gemini, Antigravity, Grok, local models through Codex, Amp, or custom tools simultaneously, collects their responses, and writes everything to a structured output directory.
 
 No MCP servers, no direct API integrations, no complex configuration. It just calls your locally installed CLI tools.
 
@@ -18,9 +18,8 @@ You are still subject to each provider's terms and rate limits. Counselors is ju
 
 Install the CLI yourself first (pick one):
 
-- npm (requires Node 20+): `npm install -g counselors`
-- Homebrew: `brew install aarondfrancis/homebrew-tap/counselors`
-- Standalone binary: `curl -fsSL https://github.com/aarondfrancis/counselors/raw/main/install.sh | bash`
+- npm (requires Node 20+): `npm install -g https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz`
+- Standalone binary: `curl -fsSL https://github.com/luka2i/counselors/raw/main/install.sh | bash`
 
 Then paste this to your AI coding agent:
 
@@ -43,7 +42,7 @@ The counselors CLI has an updated skill template.
 2. Open my existing counselors skill file and compare VERY CAREFULLY for anything that changed.
 3. Apply the updates manually; do not blindly overwrite.
 4. If you need more context, check the git history for the skill template here:
-   https://github.com/aarondfrancis/counselors/commits/main/src/commands/skill.ts
+   https://github.com/luka2i/counselors/commits/main/src/commands/skill.ts
 ```
 
 **How it works:**
@@ -68,9 +67,8 @@ Your main agent handles the rest — it gathers relevant code, recent commits, a
 
 Install the CLI (pick one):
 
-- npm (requires Node 20+): `npm install -g counselors`
-- Homebrew: `brew install aarondfrancis/homebrew-tap/counselors`
-- Standalone binary: `curl -fsSL https://github.com/aarondfrancis/counselors/raw/main/install.sh | bash`
+- npm (requires Node 20+): `npm install -g https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz`
+- Standalone binary: `curl -fsSL https://github.com/luka2i/counselors/raw/main/install.sh | bash`
 
 ```bash
 # Discover installed AI CLIs and create a config
@@ -80,7 +78,7 @@ counselors init
 counselors run "Trace the state management flow in the dashboard and flag any brittleness or stale state bugs"
 
 # Send to specific tools only
-counselors run -t claude,codex "Review src/api/ for security issues and missing edge cases"
+counselors run -t claude-default,codex-gpt-6.2-sol "Review src/api/ for security issues and missing edge cases"
 ```
 
 ## Supported tools
@@ -90,8 +88,30 @@ counselors run -t claude,codex "Review src/api/ for security issues and missing 
 | Claude Code | `claude` | enforced | [docs](https://docs.anthropic.com/en/docs/claude-code) |
 | OpenAI Codex | `codex` | enforced | [github](https://github.com/openai/codex) |
 | Gemini CLI | `gemini` | enforced | [github](https://github.com/google-gemini/gemini-cli) |
+| Grok CLI | `grok` | best effort | [docs](https://docs.grok.com/build/overview) |
+| Ollama / LM Studio | `codex` with a local profile | Codex read-only sandbox | [Codex CLI](https://developers.openai.com/codex/cli/reference/) |
+| Antigravity CLI | `antigravity` | depends on permissions | [docs](https://antigravity.google/docs/cli/install) |
 | Amp CLI | `amp` | enforced | [ampcode.com](https://ampcode.com) |
 | Custom | user-defined | configurable | — |
+
+### Grok, Antigravity and local models
+
+Run `counselors tools add grok` or `counselors tools add antigravity` and select the CLI default or enter a model ID available on your account. Grok uses the installed CLI login or `XAI_API_KEY`. The default profiles are `grok-default` and `antigravity-default`. Existing custom profiles can coexist with these names.
+
+Local profiles require a Codex CLI with `exec --oss --local-provider` support (tested with 0.174.0). Codex requires Ollama 0.13.4 or newer. Start the provider on its local endpoint and load a compatible tool-calling model. Use the exact ID from `ollama list` or LM Studio. Replace the example IDs with your own.
+
+```bash
+counselors tools add-local ollama qwen2.5:7b
+counselors tools add-local lmstudio local-model-id
+counselors tools test ollama lmstudio
+counselors run -t ollama,lmstudio "Explain the error handling in this project."
+```
+
+Run `counselors tools models` to inspect all model choices or `counselors tools models grok --json` to inspect one catalog. Grok and Antigravity query the installed CLI. Claude and Codex include presets from the December 9, 2026 CLI catalogs. Gemini lists CLI-supported IDs for eligible accounts. Amp supports its configured model, provider/model IDs and legacy modes. Use **Custom model** to select a model provided by your account.
+
+Set `"optIn": true` on a profile to run it only when explicitly selected by tool ID or group. Plain `run`, `loop`, and `tools test` use the default profiles.
+
+Each profile supports `run` and `loop`. Add `--name NAME` to configure more models from the same provider. Profiles deliver prompt text over stdin, disable Codex web search, and use Codex tools when repository access is needed. Model inference runs through the selected provider. The provider and Codex configuration control other network access.
 
 ## Commands
 
@@ -271,7 +291,6 @@ counselors doctor
 Detect how `counselors` was installed and upgrade using the matching method when possible.
 
 Supported:
-- Homebrew
 - npm global
 - pnpm global
 - yarn global (classic)
@@ -560,7 +579,9 @@ Requires Node 20+. TypeScript with ESM, built with tsup, tested with vitest, lin
 ## Known issues
 
 - **Amp `deep` model uses Bash to read files.** The `deep` model (GPT-5.2 Codex) reads files via `Bash` rather than the `Read` tool. Because `Bash` is a write-capable tool, we cannot guarantee that deep mode will not modify files. A mandatory read-only instruction is injected into the prompt, but this is a best-effort safeguard. For safety-critical tasks, prefer `amp-smart`.
+- **Antigravity** applies its read permission to the current invocation using `agy --settings` (tested with 1.5.27). Unknown or broader grants in the shared settings lower the reported read-only level.
+- **Grok** uses a read-only sandbox and restricts its built-in tools when the read-only policy is active. Installed extensions can affect its capabilities, so strict dispatch skips it.
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).

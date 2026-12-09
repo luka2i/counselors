@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { VERSION_TIMEOUT } from '../constants.js';
+import { RELEASE_TARBALL, VERSION_TIMEOUT } from '../constants.js';
 import { findBinary, getBinaryVersion } from './discovery.js';
 
 export type InstallMethod =
@@ -115,7 +115,7 @@ export function parseNpmLsVersion(output: string): string | null {
     const parsed = JSON.parse(output) as {
       dependencies?: Record<string, { version?: string }>;
     };
-    const version = parsed.dependencies?.counselors?.version;
+    const version = parsed.dependencies?.['@luka2i/counselors']?.version;
     return typeof version === 'string' ? version : null;
   } catch {
     return null;
@@ -251,7 +251,7 @@ export function detectInstallMethod(
     return 'npm';
   }
 
-  if (resolvedBinaryPath?.includes('/node_modules/counselors/')) {
+  if (resolvedBinaryPath?.includes('/node_modules/@luka2i/counselors/')) {
     return 'npm';
   }
 
@@ -326,13 +326,13 @@ export function detectInstallation(deps: UpgradeDeps = {}): InstallDetection {
 
   const upgradeCommand =
     method === 'homebrew'
-      ? 'brew upgrade counselors'
+      ? 'Install the maintained fork from its GitHub release'
       : method === 'npm'
-        ? 'npm install -g counselors@latest'
+        ? `npm install -g ${RELEASE_TARBALL}`
         : method === 'pnpm'
-          ? 'pnpm add -g counselors@latest'
+          ? `pnpm add -g ${RELEASE_TARBALL}`
           : method === 'yarn'
-            ? 'yarn global add counselors@latest'
+            ? `yarn global add ${RELEASE_TARBALL}`
             : method === 'standalone'
               ? 'counselors upgrade'
               : null;
@@ -361,19 +361,18 @@ export async function performUpgrade(
   const runCommand = deps.runCommand ?? defaultRunCommand;
 
   if (detection.method === 'homebrew') {
-    return runManagerUpgrade(
-      runCommand,
-      'homebrew',
-      detection.brewPath ?? 'brew',
-      ['upgrade', 'counselors'],
-    );
+    return {
+      ok: false,
+      method: 'homebrew',
+      message: `This fork ships on GitHub Releases. Install with npm install -g ${RELEASE_TARBALL}`,
+    };
   }
 
   if (detection.method === 'npm') {
     return runManagerUpgrade(runCommand, 'npm', detection.npmPath ?? 'npm', [
       'install',
       '-g',
-      'counselors@latest',
+      RELEASE_TARBALL,
     ]);
   }
 
@@ -381,7 +380,7 @@ export async function performUpgrade(
     return runManagerUpgrade(runCommand, 'pnpm', detection.pnpmPath ?? 'pnpm', [
       'add',
       '-g',
-      'counselors@latest',
+      RELEASE_TARBALL,
     ]);
   }
 
@@ -389,7 +388,7 @@ export async function performUpgrade(
     return runManagerUpgrade(runCommand, 'yarn', detection.yarnPath ?? 'yarn', [
       'global',
       'add',
-      'counselors@latest',
+      RELEASE_TARBALL,
     ]);
   }
 
@@ -466,7 +465,7 @@ export async function upgradeStandaloneBinary(
   const checksumAssetName = `${assetName}.sha256`;
 
   const latestUrl =
-    'https://api.github.com/repos/aarondfrancis/counselors/releases/latest';
+    'https://api.github.com/repos/luka2i/counselors/releases/latest';
   const latestRes = await fetchFn(latestUrl, {
     headers: {
       Accept: 'application/vnd.github+json',
@@ -510,7 +509,7 @@ export async function upgradeStandaloneBinary(
     ) ?? null;
   const checksumUrl =
     checksumAsset?.browser_download_url ??
-    `https://github.com/aarondfrancis/counselors/releases/download/${tag}/${checksumAssetName}`;
+    `https://github.com/luka2i/counselors/releases/download/${tag}/${checksumAssetName}`;
 
   const asset =
     release.assets?.find(
@@ -521,7 +520,7 @@ export async function upgradeStandaloneBinary(
     ) ?? null;
   const downloadUrl =
     asset?.browser_download_url ??
-    `https://github.com/aarondfrancis/counselors/releases/download/${tag}/${assetName}`;
+    `https://github.com/luka2i/counselors/releases/download/${tag}/${assetName}`;
 
   const checksumRes = await fetchFn(checksumUrl, {
     headers: { 'User-Agent': 'counselors-cli' },
@@ -718,10 +717,31 @@ function defaultRunCommand(cmd: string, args: string[]): RunResult {
 function readNpmGlobalVersion(npmPrefix: string): string | null {
   const packageJsonPaths =
     process.platform === 'win32'
-      ? [join(npmPrefix, 'node_modules', 'counselors', 'package.json')]
+      ? [
+          join(
+            npmPrefix,
+            'node_modules',
+            '@luka2i',
+            'counselors',
+            'package.json',
+          ),
+        ]
       : [
-          join(npmPrefix, 'lib', 'node_modules', 'counselors', 'package.json'),
-          join(npmPrefix, 'node_modules', 'counselors', 'package.json'),
+          join(
+            npmPrefix,
+            'lib',
+            'node_modules',
+            '@luka2i',
+            'counselors',
+            'package.json',
+          ),
+          join(
+            npmPrefix,
+            'node_modules',
+            '@luka2i',
+            'counselors',
+            'package.json',
+          ),
         ];
 
   for (const packageJsonPath of packageJsonPaths) {
@@ -747,7 +767,7 @@ function readNpmGlobalVersionFromNpmLs(
   const result = captureCommand(npmPath, [
     'ls',
     '-g',
-    'counselors',
+    '@luka2i/counselors',
     '--depth=0',
     '--json',
   ]);

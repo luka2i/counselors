@@ -1,364 +1,48 @@
-name: Release
-run-name: "Release ${{ inputs.version }}"
-
-on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version to release (e.g., 1.2.0 or v1.2.0)'
-        required: true
-        type: string
-
+name: Prepare release
+on: workflow_dispatch
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
-  ci:
-    runs-on: ubuntu-latest
-    if: github.actor == 'aarondfrancis'
-
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    permissions:
+      contents: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Build
-        run: npm run build
-
-      - name: Test
-        run: npm run test
-
-  release:
-    needs: ci
-    runs-on: ubuntu-latest
-    if: github.actor == 'aarondfrancis'
-    outputs:
-      version: ${{ steps.version.outputs.number }}
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          fetch-depth: 0
-
-      - name: Normalize and validate version
-        id: version
+          bun-version: 1.3.2
+      - name: Check and build
         run: |
-          VERSION="${{ inputs.version }}"
-          VERSION="${VERSION#v}"
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Error: Invalid version format '$VERSION'. Expected X.Y.Z or vX.Y.Z"
-            exit 1
-          fi
-          echo "number=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
-          cache: npm
-
-      - name: Upgrade npm for OIDC support
-        run: npm install -g npm@latest
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Validate changelog
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm run build
+          npm test
+          npm run build:binaries
+      - name: Package and verify
         run: |
-          chmod +x .github/scripts/parse-changelog.sh
-          .github/scripts/parse-changelog.sh validate
-
-      - name: Configure git
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-      - name: Bump version in package.json
-        run: npm version ${{ steps.version.outputs.number }} --no-git-tag-version
-
-      - name: Update changelog
-        run: .github/scripts/parse-changelog.sh release ${{ steps.version.outputs.number }}
-
-      - name: Commit version bump and changelog
-        run: |
-          git add package.json package-lock.json CHANGELOG.md
-          git commit -m "Release v${{ steps.version.outputs.number }}"
-
-      - name: Create and push tag
-        run: |
-          git tag "v${{ steps.version.outputs.number }}"
-          git push origin "v${{ steps.version.outputs.number }}"
-
-      - name: Push to main
-        run: git push
-
-      - name: Build
-        run: npm run build
-
-      - name: Pack npm tarball and compute checksum
-        id: tarball
-        run: |
-          set -euo pipefail
-          PACK_OUTPUT_FILE="$(mktemp)"
-          npm pack --json > "$PACK_OUTPUT_FILE"
-          cat "$PACK_OUTPUT_FILE"
-
-          TARBALL="$(node -e "const fs = require('node:fs'); const data = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); if (!Array.isArray(data) || !data[0] || !data[0].filename) process.exit(1); process.stdout.write(data[0].filename);" "$PACK_OUTPUT_FILE")"
-          SHA256="$(sha256sum "$TARBALL" | awk '{print $1}')"
-
-          echo "filename=$TARBALL" >> "$GITHUB_OUTPUT"
-          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
-
-      - name: Publish to npm
-        run: npm publish --provenance --access public "${{ steps.tarball.outputs.filename }}"
-
-  release-binaries:
-    needs: release
-    if: github.actor == 'aarondfrancis'
-    uses: ./.github/workflows/release-binaries.yml
-    with:
-      tag: v${{ needs.release.outputs.version }}
-
-  update-homebrew:
-    needs:
-      - release
-      - release-binaries
-    runs-on: ubuntu-latest
-    if: github.actor == 'aarondfrancis'
-    steps:
-      - name: Update Homebrew formula
+          archive=$(npm pack --silent --pack-destination release)
+          mv "release/$archive" release/counselors.tgz
+          npm install --prefix "$RUNNER_TEMP/smoke" --no-audit --no-fund ./release/counselors.tgz
+          expected=$(node -p "require('./package.json').version")
+          test "$("$RUNNER_TEMP/smoke/node_modules/.bin/counselors" --version)" = "$expected"
+          test "$(release/counselors-darwin-arm64 --version)" = "$expected"
+          release/counselors-darwin-arm64 loop --list-presets | grep -q security
+          cd release
+          for file in counselors-* counselors.tgz; do shasum -a 256 "$file" > "$file.sha256"; done
+      - name: Create draft with verified artifacts
         env:
-          VERSION: ${{ needs.release.outputs.version }}
-          COMMITTER_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-
-          if [ -z "${COMMITTER_TOKEN:-}" ]; then
-            echo "HOMEBREW_TAP_TOKEN is not configured."
-            exit 1
-          fi
-
-          TAP_DIR="$(mktemp -d)"
-          FORMULA_PATH="Formula/counselors.rb"
-          RELEASE_BASE_URL="https://github.com/aarondfrancis/counselors/releases/download/v${VERSION}"
-
-          read_sha() {
-            local name="$1"
-            local hash=""
-            for attempt in {1..8}; do
-              hash="$(curl -fsSL "${RELEASE_BASE_URL}/${name}.sha256" | awk '{print $1}' | tr -d '\r\n' || true)"
-              if [[ "$hash" =~ ^[a-f0-9]{64}$ ]]; then
-                echo "$hash"
-                return 0
-              fi
-
-              if [ "$attempt" -eq 8 ]; then
-                echo "Failed to fetch valid checksum for ${name} after retries."
-                exit 1
-              fi
-
-              sleep 10
-            done
-          }
-
-          DARWIN_ARM64_SHA="$(read_sha counselors-darwin-arm64)"
-          DARWIN_X64_SHA="$(read_sha counselors-darwin-x64)"
-          LINUX_ARM64_SHA="$(read_sha counselors-linux-arm64)"
-          LINUX_X64_SHA="$(read_sha counselors-linux-x64)"
-
-          for hash in "$DARWIN_ARM64_SHA" "$DARWIN_X64_SHA" "$LINUX_ARM64_SHA" "$LINUX_X64_SHA"; do
-            if ! [[ "$hash" =~ ^[a-f0-9]{64}$ ]]; then
-              echo "Invalid checksum fetched from release assets: $hash"
-              exit 1
-            fi
-          done
-
-          git clone "https://x-access-token:${COMMITTER_TOKEN}@github.com/aarondfrancis/homebrew-tap.git" "$TAP_DIR"
-          cd "$TAP_DIR"
-
-          cat > "$FORMULA_PATH" <<EOF
-          class Counselors < Formula
-            desc "Fan out prompts to multiple AI coding agents in parallel"
-            homepage "https://github.com/aarondfrancis/counselors"
-            version "${VERSION}"
-            license "MIT"
-
-            on_macos do
-              if Hardware::CPU.arm?
-                url "${RELEASE_BASE_URL}/counselors-darwin-arm64"
-                sha256 "${DARWIN_ARM64_SHA}"
-              else
-                url "${RELEASE_BASE_URL}/counselors-darwin-x64"
-                sha256 "${DARWIN_X64_SHA}"
-              end
-            end
-
-            on_linux do
-              if Hardware::CPU.arm?
-                url "${RELEASE_BASE_URL}/counselors-linux-arm64"
-                sha256 "${LINUX_ARM64_SHA}"
-              else
-                url "${RELEASE_BASE_URL}/counselors-linux-x64"
-                sha256 "${LINUX_X64_SHA}"
-              end
-            end
-
-            def install
-              binary = Dir["counselors-*"].first || Dir["*"].find { |f| File.file?(f) }
-              raise "No counselors binary found in staging directory" unless binary
-              bin.install binary => "counselors"
-            end
-
-            test do
-              assert_match version.to_s, shell_output("#{bin}/counselors --version")
-            end
-          end
-          EOF
-
-          if git diff --quiet -- "$FORMULA_PATH"; then
-            echo "No Homebrew formula changes to commit."
-            exit 0
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add "$FORMULA_PATH"
-          git commit -m "counselors ${VERSION}"
-          git push origin main
-
-  smoke-test-installs:
-    needs:
-      - release
-      - release-binaries
-      - update-homebrew
-    runs-on: ${{ matrix.os }}
-    if: github.actor == 'aarondfrancis'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - method: npm
-            os: macos-latest
-          - method: npm
-            os: ubuntu-latest
-          - method: standalone
-            os: macos-latest
-          - method: standalone
-            os: ubuntu-latest
-          - method: homebrew
-            os: macos-latest
-    env:
-      VERSION: ${{ needs.release.outputs.version }}
-    steps:
-      - name: Smoke test npm install
-        if: matrix.method == 'npm'
-        run: |
-          set -euo pipefail
-          PREFIX="$RUNNER_TEMP/counselors-npm"
-          rm -rf "$PREFIX"
-
-          for attempt in {1..8}; do
-            if npm install -g "counselors@${VERSION}" --prefix "$PREFIX"; then
-              break
-            fi
-
-            if [ "$attempt" -eq 8 ]; then
-              echo "npm install failed after retries."
-              exit 1
-            fi
-
-            sleep 10
-          done
-
-          "$PREFIX/bin/counselors" --help >/dev/null
-          test "$("$PREFIX/bin/counselors" --version)" = "$VERSION"
-
-      - name: Smoke test standalone install
-        if: matrix.method == 'standalone'
-        run: |
-          set -euo pipefail
-          INSTALL_DIR="$RUNNER_TEMP/counselors-standalone"
-          SCRIPT="$RUNNER_TEMP/counselors-install.sh"
-
-          for attempt in {1..8}; do
-            if curl -fsSL "https://raw.githubusercontent.com/aarondfrancis/counselors/v${VERSION}/install.sh" -o "$SCRIPT"; then
-              break
-            fi
-
-            if [ "$attempt" -eq 8 ]; then
-              echo "failed to download install.sh after retries."
-              exit 1
-            fi
-
-            sleep 5
-          done
-
-          chmod +x "$SCRIPT"
-          rm -rf "$INSTALL_DIR"
-          mkdir -p "$INSTALL_DIR"
-
-          for attempt in {1..8}; do
-            if INSTALL_DIR="$INSTALL_DIR" COUNSELORS_VERSION="$VERSION" GITHUB_TOKEN="${{ github.token }}" bash "$SCRIPT"; then
-              break
-            fi
-
-            if [ "$attempt" -eq 8 ]; then
-              echo "standalone install failed after retries."
-              exit 1
-            fi
-
-            rm -f "$INSTALL_DIR/counselors"
-            sleep 10
-          done
-
-          "$INSTALL_DIR/counselors" --help >/dev/null
-          test "$("$INSTALL_DIR/counselors" --version)" = "$VERSION"
-
-      - name: Smoke test Homebrew install
-        if: matrix.method == 'homebrew'
-        run: |
-          set -euo pipefail
-
-          brew tap aarondfrancis/homebrew-tap
-
-          for attempt in {1..8}; do
-            if brew list --versions counselors >/dev/null 2>&1; then
-              brew upgrade aarondfrancis/homebrew-tap/counselors || true
-            else
-              brew install aarondfrancis/homebrew-tap/counselors || true
-            fi
-
-            INSTALLED_VERSION="$(brew list --versions counselors 2>/dev/null | awk '{print $2}')"
-            if [ "$INSTALLED_VERSION" = "$VERSION" ]; then
-              break
-            fi
-
-            if [ "$attempt" -eq 8 ]; then
-              echo "Homebrew install failed after retries."
-              exit 1
-            fi
-
-            brew uninstall counselors --force >/dev/null 2>&1 || true
-            sleep 15
-          done
-
-          BREW_BIN="$(brew --prefix counselors)/bin/counselors"
-          "$BREW_BIN" --help >/dev/null
-          test "$("$BREW_BIN" --version)" = "$VERSION"
+          version=$(node -p "require('./package.json').version")
+          gh release create "v$version" release/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Counselors $version" --draft --generate-notes

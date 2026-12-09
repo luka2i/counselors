@@ -25,18 +25,16 @@ function makeDetection(
 }
 
 describe('performUpgrade', () => {
-  it('runs brew upgrade when method is homebrew', async () => {
+  it('directs Homebrew users to the fork release', async () => {
     const runCommand = vi.fn().mockReturnValue({ ok: true, exitCode: 0 });
     const detection = makeDetection({
       method: 'homebrew',
       brewPath: '/usr/local/bin/brew',
     });
     const result = await performUpgrade(detection, {}, { runCommand });
-    expect(runCommand).toHaveBeenCalledWith('/usr/local/bin/brew', [
-      'upgrade',
-      'counselors',
-    ]);
-    expect(result.ok).toBe(true);
+    expect(runCommand).not.toHaveBeenCalled();
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('github.com/luka2i/counselors');
   });
 
   it('runs npm install -g when method is npm', async () => {
@@ -46,7 +44,7 @@ describe('performUpgrade', () => {
     expect(runCommand).toHaveBeenCalledWith('/usr/bin/npm', [
       'install',
       '-g',
-      'counselors@latest',
+      'https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz',
     ]);
     expect(result.ok).toBe(true);
   });
@@ -61,7 +59,7 @@ describe('performUpgrade', () => {
     expect(runCommand).toHaveBeenCalledWith('/usr/bin/pnpm', [
       'add',
       '-g',
-      'counselors@latest',
+      'https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz',
     ]);
     expect(result.ok).toBe(true);
   });
@@ -76,7 +74,7 @@ describe('performUpgrade', () => {
     expect(runCommand).toHaveBeenCalledWith('/usr/bin/yarn', [
       'global',
       'add',
-      'counselors@latest',
+      'https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz',
     ]);
     expect(result.ok).toBe(true);
   });
