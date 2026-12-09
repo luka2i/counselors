@@ -1,11 +1,21 @@
-import { mkdirSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 
 const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'));
 const version: string = pkg.version;
 const outDir = 'release';
 
 mkdirSync(outDir, { recursive: true });
+
+const presetDir = 'assets/presets';
+const presets = Object.fromEntries(
+  readdirSync(presetDir)
+    .filter((name) => name.endsWith('.yml'))
+    .map((name) => [
+      name.slice(0, -4),
+      readFileSync(`${presetDir}/${name}`, 'utf8'),
+    ]),
+);
 
 const targets = [
   { bun: 'bun-darwin-arm64', suffix: 'darwin-arm64' },
@@ -17,15 +27,29 @@ const targets = [
 for (const target of targets) {
   const outfile = `${outDir}/counselors-${target.suffix}`;
   const args = [
-    'build', '--compile',
-    '--target', target.bun,
-    '--define', `__VERSION__="${version}"`,
-    '--outfile', outfile,
+    'build',
+    '--compile',
+    '--target',
+    target.bun,
+    '--define',
+    `__VERSION__="${version}"`,
+    '--define',
+    `__BUNDLED_PRESETS__=${JSON.stringify(presets)}`,
+    '--outfile',
+    outfile,
     './src/cli.ts',
   ];
 
   console.log(`Building ${outfile}...`);
   execFileSync('bun', args, { stdio: 'inherit' });
+  if (process.platform === 'darwin' && target.suffix.startsWith('darwin-')) {
+    execFileSync('codesign', ['--force', '--sign', '-', outfile], {
+      stdio: 'inherit',
+    });
+    execFileSync('codesign', ['--verify', '--strict', outfile], {
+      stdio: 'inherit',
+    });
+  }
 }
 
 console.log('Done.');

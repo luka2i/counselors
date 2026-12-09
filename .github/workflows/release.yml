@@ -6,7 +6,7 @@ permissions:
 jobs:
   draft:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: macos-15
     permissions:
       contents: write
     steps:
@@ -35,9 +35,10 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/smoke" --no-audit --no-fund ./release/counselors.tgz
           expected=$(node -p "require('./package.json').version")
           test "$("$RUNNER_TEMP/smoke/node_modules/.bin/counselors" --version)" = "$expected"
-          test "$(release/counselors-linux-x64 --version)" = "$expected"
+          test "$(release/counselors-darwin-arm64 --version)" = "$expected"
+          release/counselors-darwin-arm64 loop --list-presets | grep -q security
           cd release
-          for file in counselors-* counselors.tgz; do sha256sum "$file" > "$file.sha256"; done
+          for file in counselors-* counselors.tgz; do shasum -a 256 "$file" > "$file.sha256"; done
       - name: Create draft with verified artifacts
         env:
           GH_TOKEN: ${{ github.token }}
