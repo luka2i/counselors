@@ -12,7 +12,7 @@ First independently maintained release from luka2i, based on upstream 0.5.2.
 - Import the Kiruna Labs Antigravity adapter and its permission-denial fixes. Use session-scoped permissions and the installed CLI’s default model.
 - Add native Grok CLI discovery, model selection and headless runs.
 - Refresh Claude, Codex, Gemini and Amp presets and read account-specific Grok and Antigravity catalogs during setup.
-- Add named Ollama and LM Studio profiles through Codex CLI with web search disabled.
+- Add native Ollama and LM Studio chat profiles with inline round history, plus an optional Codex driver for repository-aware models.
 - Distribute the scoped npm tarball and standalone binaries through this fork’s GitHub Releases.
 
 ## Upstream changes since 0.5.2
