@@ -16,6 +16,31 @@ describe('CodexAdapter', () => {
     extraFlags: ['-m', 'gpt-5.3-codex', '-c', 'model_reasoning_effort=high'],
   };
 
+  it.each([
+    'ollama',
+    'lmstudio',
+  ])('dispatches %s with the requested local model and prompt text', (provider) => {
+    const flags = [
+      '--oss',
+      '--local-provider',
+      provider,
+      '-m',
+      'user/model:variant',
+    ];
+    const inv = adapter.buildInvocation({ ...baseRequest, extraFlags: flags });
+    expect(inv.args).toEqual([
+      'exec',
+      '--sandbox',
+      'read-only',
+      '-c',
+      'web_search=disabled',
+      '--skip-git-repo-check',
+      ...flags,
+      '-',
+    ]);
+    expect(inv.stdin).toBe(baseRequest.prompt);
+  });
+
   it('has correct metadata', () => {
     expect(adapter.id).toBe('codex');
     expect(adapter.commands).toEqual(['codex']);
@@ -88,31 +113,11 @@ describe('CodexAdapter', () => {
     expect(effortIdx).toBeLessThan(instructionIdx);
   });
 
-  it('has three gpt-5.3-codex models with different reasoning efforts', () => {
-    expect(adapter.models).toHaveLength(3);
-    expect(adapter.models.map((m) => m.compoundId)).toEqual([
-      'codex-5.3-high',
-      'codex-5.3-xhigh',
-      'codex-5.3-medium',
-    ]);
-    expect(adapter.models.every((m) => m.id === 'gpt-5.3-codex')).toBe(true);
-  });
-
-  it('only marks the first model as recommended', () => {
-    expect(adapter.models[0].recommended).toBe(true);
-    expect(adapter.models[1].recommended).toBeFalsy();
-    expect(adapter.models[2].recommended).toBeFalsy();
-  });
-
-  it('each model has correct extraFlags for its reasoning effort', () => {
-    expect(adapter.models[0].extraFlags).toContain(
-      'model_reasoning_effort=high',
-    );
-    expect(adapter.models[1].extraFlags).toContain(
-      'model_reasoning_effort=xhigh',
-    );
-    expect(adapter.models[2].extraFlags).toContain(
-      'model_reasoning_effort=medium',
-    );
+  it('uses visible model IDs with one recommended preset', () => {
+    expect(
+      adapter.models.filter((m) => m.recommended).map((m) => m.id),
+    ).toEqual(['gpt-6.2-sol']);
+    expect(adapter.models.map((m) => m.id)).toContain('gpt-6.2-astra');
+    for (const m of adapter.models) expect(m.extraFlags).toEqual(['-m', m.id]);
   });
 });

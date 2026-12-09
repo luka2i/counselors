@@ -17,6 +17,7 @@ export const ToolConfigSchema = z.object({
   timeout: z.number().optional(),
   stdin: z.boolean().optional(),
   custom: z.boolean().optional(),
+  optIn: z.boolean().optional(),
 });
 
 export type ToolConfig = z.infer<typeof ToolConfigSchema>;

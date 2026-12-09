@@ -8,28 +8,19 @@ export class GeminiAdapter extends BaseAdapter {
   installUrl = 'https://github.com/google-gemini/gemini-cli';
   readOnly = { level: 'enforced' as const };
   models = [
-    {
-      id: 'gemini-3-pro',
-      name: 'Gemini 3 Pro — latest',
-      recommended: true,
-      extraFlags: ['-m', 'gemini-3-pro-preview'],
-    },
-    {
-      id: 'gemini-2.5-pro',
-      name: 'Gemini 2.5 Pro — stable GA',
-      extraFlags: ['-m', 'gemini-2.5-pro'],
-    },
-    {
-      id: 'gemini-3-flash',
-      name: 'Gemini 3 Flash — fast',
-      extraFlags: ['-m', 'gemini-3-flash-preview'],
-    },
-    {
-      id: 'gemini-2.5-flash',
-      name: 'Gemini 2.5 Flash — fast GA',
-      extraFlags: ['-m', 'gemini-2.5-flash'],
-    },
-  ];
+    'gemini-3.8-flash',
+    'gemini-3.5-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-3.1-pro-preview',
+    'gemini-3.1-pro-preview-customtools',
+    'gemini-3-pro-preview',
+    'gemini-3-flash-preview',
+    'gemini-3-flash',
+    'gemini-2.5-pro',
+    'gemma-4-31b-it',
+    'gemma-4-26b-a4b-it',
+  ].map((id) => ({ id, name: id, extraFlags: ['-m', id] }));
 
   buildInvocation(req: RunRequest): Invocation {
     const args = ['-p', ''];

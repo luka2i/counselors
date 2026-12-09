@@ -14,9 +14,15 @@ export function registerListCommand(program: Command): void {
       const config = loadConfig();
 
       const tools = Object.entries(config.tools).map(([id, t]) => {
-        const entry: { id: string; binary: string; args?: string[] } = {
+        const entry: {
+          id: string;
+          binary: string;
+          args?: string[];
+          optIn?: boolean;
+        } = {
           id,
           binary: t.binary,
+          optIn: t.optIn,
         };
 
         if (opts.verbose) {

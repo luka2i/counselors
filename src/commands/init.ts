@@ -1,14 +1,11 @@
 import type { Command } from 'commander';
-import {
-  ANTIGRAVITY_SETTINGS_FILE,
-  ensureAntigravityReadOnlySettings,
-} from '../adapters/antigravity.js';
 import { getAllBuiltInAdapters, resolveAdapter } from '../adapters/index.js';
 import { AMP_SETTINGS_FILE, CONFIG_DIR } from '../constants.js';
 import { copyAmpSettings } from '../core/amp-utils.js';
 import { addToolToConfig, loadConfig, saveConfig } from '../core/config.js';
 import { discoverTool } from '../core/discovery.js';
 import { executeTest } from '../core/executor.js';
+import { setupModels } from '../core/model-catalog.js';
 import { info, success, warn } from '../ui/logger.js';
 import {
   createSpinner,
@@ -84,8 +81,9 @@ export function registerInitCommand(program: Command): void {
             continue;
           }
 
-          for (const model of adapter.models) {
+          for (const model of adapter.models.filter((m) => m.recommended)) {
             const cid = model.compoundId ?? compoundId(adapter.id, model.id);
+            if (Object.hasOwn(config.tools, cid)) continue;
             const toolConfig = {
               ...buildToolConfig(adapter.id, adapter, discovery.path!),
               adapter: adapter.id,
@@ -103,9 +101,6 @@ export function registerInitCommand(program: Command): void {
 
         if (configured.some((t) => t.adapter === 'amp')) {
           copyAmpSettings();
-        }
-        if (configured.some((t) => t.adapter === 'antigravity')) {
-          ensureAntigravityReadOnlySettings();
         }
 
         saveConfig(config);
@@ -178,7 +173,10 @@ export function registerInitCommand(program: Command): void {
 
       for (const id of selectedIds) {
         const d = discoveries.find((x) => x.adapter.id === id)!;
-        const models = await selectModels(id, d.adapter.models);
+        const models = await selectModels(
+          id,
+          setupModels(d.adapter, d.discovery.path),
+        );
 
         for (const model of models) {
           const cid = model.compoundId ?? compoundId(id, model.id);
@@ -196,10 +194,6 @@ export function registerInitCommand(program: Command): void {
       if (selectedIds.includes('amp')) {
         copyAmpSettings();
         success(`Copied amp settings to ${AMP_SETTINGS_FILE}`);
-      }
-      if (selectedIds.includes('antigravity')) {
-        ensureAntigravityReadOnlySettings();
-        success(`Granted read_file(*) in ${ANTIGRAVITY_SETTINGS_FILE}`);
       }
 
       // Step 5: Save config

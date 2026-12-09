@@ -5,7 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## 0.6.0
+
+First independently maintained release from luka2i, based on upstream 0.5.2.
+
+- Import the Kiruna Labs Antigravity adapter and its permission-denial fixes. Use session-scoped permissions and the installed CLI’s default model.
+- Add native Grok CLI discovery, model selection and headless runs.
+- Refresh Claude, Codex, Gemini and Amp presets and read account-specific Grok and Antigravity catalogs during setup.
+- Add named Ollama and LM Studio profiles through Codex CLI with web search disabled.
+- Distribute the scoped npm tarball and standalone binaries through this fork’s GitHub Releases.
+
+## Upstream changes since 0.5.2
 
 ### Added
 - New `antigravity` adapter for Google's Antigravity CLI (`agy`), the replacement for the standalone Gemini CLI (shut down for individual users on 2026-06-18)

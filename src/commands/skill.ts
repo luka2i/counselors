@@ -87,7 +87,7 @@ Print the output and have them pick a preset.
 
 4. **MANDATORY: Confirm the selection before continuing.** After the user picks agents, echo back the exact list you will dispatch to:
 
-   > Dispatching to: **claude-opus**, **codex-5.3-high**, **gemini-pro**
+   > Dispatching to: the exact tool IDs selected from \`counselors ls\`
 
    Then ask the user to confirm (e.g. "Look good?") before proceeding to Phase 4. This prevents silent tool omissions. If the user corrects the list, update your selection accordingly.
 
@@ -287,7 +287,7 @@ After presenting the synthesis, ask the user what they'd like to address. Offer 
 
 ## Error Handling
 
-- **counselors not installed**: Tell the user to install it (\`npm install -g counselors\`)
+- **counselors not installed**: Tell the user to install it (\`npm install -g https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz\`)
 - **No tools configured**: Tell the user to run \`counselors init\` or \`counselors tools add <tool>\`
 - **Agent fails**: Note it in the synthesis and continue with other agents' results
 - **All agents fail**: Report errors from stderr files and suggest checking \`counselors doctor\`

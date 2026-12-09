@@ -12,8 +12,10 @@ import { registerMakeDirCommand } from './commands/make-dir.js';
 import { registerRunCommand } from './commands/run.js';
 import { registerSkillCommand } from './commands/skill.js';
 import { registerAddCommand } from './commands/tools/add.js';
+import { registerLocalProfileCommand } from './commands/tools/add-local.js';
 import { registerDiscoverCommand } from './commands/tools/discover.js';
 import { registerListCommand } from './commands/tools/list.js';
+import { registerModelsCommand } from './commands/tools/models.js';
 import { registerRemoveCommand } from './commands/tools/remove.js';
 import { registerRenameCommand } from './commands/tools/rename.js';
 import { registerTestCommand } from './commands/tools/test.js';
@@ -48,9 +50,11 @@ const tools = program
 
 registerDiscoverCommand(tools);
 registerAddCommand(tools);
+registerLocalProfileCommand(tools);
 registerRemoveCommand(tools);
 registerRenameCommand(tools);
 registerListCommand(tools);
+registerModelsCommand(tools);
 registerTestCommand(tools);
 
 // Groups subcommand group

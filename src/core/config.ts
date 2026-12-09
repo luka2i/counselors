@@ -133,6 +133,10 @@ export function addToolToConfig(
   };
 }
 
+export function defaultToolIds(config: Config): string[] {
+  return Object.keys(config.tools).filter((id) => !config.tools[id].optIn);
+}
+
 export function removeToolFromConfig(config: Config, id: string): Config {
   const tools = { ...config.tools };
   delete tools[id];

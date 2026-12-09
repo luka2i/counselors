@@ -90,3 +90,6 @@ export function sanitizePath(p: string): string {
 declare const __VERSION__: string;
 export const VERSION =
   typeof __VERSION__ !== 'undefined' ? __VERSION__ : '0.0.0-dev';
+
+export const RELEASE_TARBALL =
+  'https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz';

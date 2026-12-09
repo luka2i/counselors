@@ -1,7 +1,7 @@
 {
-  "name": "counselors",
-  "version": "0.5.2",
-  "description": "Fan out prompts to multiple AI coding agents in parallel",
+  "name": "@luka2i/counselors",
+  "version": "0.6.0",
+  "description": "Parallel CLI reviews with Grok, Antigravity and local models",
   "type": "module",
   "bin": {
     "counselors": "dist/cli.js"
@@ -49,9 +49,9 @@
   "author": "Aaron Francis",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/aarondfrancis/counselors.git"
+    "url": "git+https://github.com/luka2i/counselors.git"
   },
-  "homepage": "https://github.com/aarondfrancis/counselors",
+  "homepage": "https://github.com/luka2i/counselors",
   "keywords": [
     "ai",
     "coding-agents",
@@ -62,5 +62,15 @@
     "parallel",
     "multi-agent",
     "cli"
-  ]
+  ],
+  "bugs": {
+    "url": "https://github.com/luka2i/counselors/issues"
+  },
+  "contributors": [
+    "Till Pieper (Kiruna Labs)",
+    "luka2i"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
 }

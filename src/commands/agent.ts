@@ -11,7 +11,7 @@ export function registerAgentCommand(program: Command): void {
 ## 1. Install the CLI
 
 \`\`\`bash
-npm install -g counselors
+npm install -g https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz
 \`\`\`
 
 Requires Node 20+.

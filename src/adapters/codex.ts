@@ -9,31 +9,20 @@ export class CodexAdapter extends BaseAdapter {
   installUrl = 'https://github.com/openai/codex';
   readOnly = { level: 'enforced' as const };
   models = [
-    {
-      id: 'gpt-5.3-codex',
-      compoundId: 'codex-5.3-high',
-      name: 'GPT-5.3 Codex — high reasoning',
-      recommended: true,
-      extraFlags: ['-m', 'gpt-5.3-codex', '-c', 'model_reasoning_effort=high'],
-    },
-    {
-      id: 'gpt-5.3-codex',
-      compoundId: 'codex-5.3-xhigh',
-      name: 'GPT-5.3 Codex — xhigh reasoning',
-      extraFlags: ['-m', 'gpt-5.3-codex', '-c', 'model_reasoning_effort=xhigh'],
-    },
-    {
-      id: 'gpt-5.3-codex',
-      compoundId: 'codex-5.3-medium',
-      name: 'GPT-5.3 Codex — medium reasoning',
-      extraFlags: [
-        '-m',
-        'gpt-5.3-codex',
-        '-c',
-        'model_reasoning_effort=medium',
-      ],
-    },
-  ];
+    'gpt-6.2-sol',
+    'gpt-6.2-astra',
+    'gpt-6.1-terra',
+    'gpt-6.1-sol',
+    'gpt-6-astra',
+    'gpt-6-sol',
+    'gpt-6-luna',
+    'gpt-5.6-luna',
+  ].map((id) => ({
+    id,
+    name: id,
+    recommended: id === 'gpt-6.2-sol',
+    extraFlags: ['-m', id],
+  }));
 
   buildInvocation(req: RunRequest): Invocation {
     const instruction = `Read the file at ${sanitizePath(req.promptFilePath)} and follow the instructions within it.`;
@@ -43,12 +32,27 @@ export class CodexAdapter extends BaseAdapter {
       args.push('--sandbox', 'read-only');
     }
 
-    args.push('-c', 'web_search=live', '--skip-git-repo-check');
+    const local = req.extraFlags?.includes('--oss');
+    args.push(
+      '-c',
+      local ? 'web_search=disabled' : 'web_search=live',
+      '--skip-git-repo-check',
+    );
 
     if (req.extraFlags) {
       args.push(...req.extraFlags);
     }
 
+    if (local) {
+      // Local models receive the prompt directly and can use Codex tools for repository context.
+      args.push('-');
+      return {
+        cmd: req.binary ?? 'codex',
+        args,
+        stdin: req.prompt,
+        cwd: req.cwd,
+      };
+    }
     args.push(instruction);
 
     return { cmd: req.binary ?? 'codex', args, cwd: req.cwd };

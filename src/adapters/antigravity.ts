@@ -1,8 +1,7 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { CONFIG_FILE_MODE, sanitizePath } from '../constants.js';
-import { safeWriteFile } from '../core/fs-utils.js';
+import { join } from 'node:path';
+import { sanitizePath } from '../constants.js';
 import type {
   ExecResult,
   Invocation,
@@ -26,18 +25,6 @@ const DENIED_STDERR_MARKER = 'jetski: no output produced';
 // pathological future agy version emitting something far longer than its
 // current short, single-line denial messages.
 const MAX_FORWARDED_STDERR_LENGTH = 500;
-// Any of these grant more than a read — if the user's own interactive agy
-// use has accumulated one in the shared settings file, headless runs
-// inherit it too, so 'enforced' can no longer be claimed for this tool.
-const NON_READ_ONLY_RULE_PREFIXES = ['write_file(', 'command(', 'unsandboxed('];
-
-/**
- * Reads and validates the shape of the shared settings file.
- * Returns {} if it doesn't exist yet. Returns undefined if it exists but
- * isn't parseable JSON or isn't a plain object — callers decide how to
- * react (ensureAntigravityReadOnlySettings treats that as a hard stop;
- * getEffectiveReadOnlyLevel treats "can't verify" as "can't claim enforced").
- */
 function readAntigravitySettingsRaw(): Record<string, unknown> | undefined {
   if (!existsSync(ANTIGRAVITY_SETTINGS_FILE)) return {};
   let parsed: unknown;
@@ -52,46 +39,6 @@ function readAntigravitySettingsRaw(): Record<string, unknown> | undefined {
   return parsed as Record<string, unknown>;
 }
 
-/**
- * Grants headless read access to paths outside the review workspace.
- *
- * Reads inside the --add-dir workspace need no rule at all (verified live).
- * This rule exists for reads OUTSIDE it — which counselors genuinely needs,
- * since the prompt file itself is written to an os.tmpdir() directory
- * (prompt-writer.ts) and loop.ts's discovery/prompt-writing phases can run
- * through an antigravity tool.
- *
- * Unlike amp, agy has no --settings-file override — the only way to grant
- * this is the user's real, shared global settings file, so this reads,
- * merges, and writes back rather than overwriting: it holds the user's
- * other Antigravity preferences (colorScheme, telemetry, etc.) and may
- * already carry other permission rules that must survive untouched.
- */
-export function ensureAntigravityReadOnlySettings(): void {
-  const settings = readAntigravitySettingsRaw();
-  if (settings === undefined) {
-    throw new Error(
-      `${ANTIGRAVITY_SETTINGS_FILE} exists but isn't a valid JSON object — fix or remove it, then retry.`,
-    );
-  }
-
-  const permissions = (settings.permissions ?? {}) as { allow?: unknown };
-  const allow = Array.isArray(permissions.allow) ? permissions.allow : [];
-  if (allow.includes(READ_ONLY_RULE)) return;
-
-  const updated = {
-    ...settings,
-    permissions: { ...permissions, allow: [...allow, READ_ONLY_RULE] },
-  };
-
-  mkdirSync(dirname(ANTIGRAVITY_SETTINGS_FILE), { recursive: true });
-  safeWriteFile(
-    ANTIGRAVITY_SETTINGS_FILE,
-    `${JSON.stringify(updated, null, 2)}\n`,
-    { mode: CONFIG_FILE_MODE },
-  );
-}
-
 /** agy exits 0 even when headless mode auto-denies a tool permission. */
 export function isAntigravityPermissionDenied(stderr: string): boolean {
   return stderr.includes(DENIED_STDERR_MARKER);
@@ -102,54 +49,55 @@ export class AntigravityAdapter extends BaseAdapter {
   displayName = 'Antigravity CLI';
   commands = ['agy'];
   installUrl = 'https://antigravity.google/docs/cli/install';
-  // Backed by a settings.json permissions.allow grant + exit-0 denial
-  // detection in parseResult below, NOT by --sandbox (verified: --sandbox
-  // alone does not block writes inside the working directory).
-  // getEffectiveReadOnlyLevel downgrades this if that grant turns out to
-  // be sitting alongside a write-capable rule in the user's shared config.
   readOnly = { level: 'enforced' as const };
   modelFlag = '--model';
   models = [
     {
-      id: 'gemini-3.6-flash-high',
-      compoundId: 'antigravity-flash-high',
-      name: 'Gemini 3.6 Flash — latest, high reasoning',
+      id: 'default',
+      compoundId: 'antigravity-default',
+      name: 'Antigravity CLI default model',
       recommended: true,
-      extraFlags: ['--model', 'gemini-3.6-flash-high'],
-    },
-    {
-      id: 'gemini-3.1-pro-high',
-      compoundId: 'antigravity-pro-high',
-      name: 'Gemini 3.1 Pro — established flagship',
-      extraFlags: ['--model', 'gemini-3.1-pro-high'],
     },
   ];
 
   getEffectiveReadOnlyLevel(_toolConfig: ToolConfig): ReadOnlyLevel {
     const settings = readAntigravitySettingsRaw();
-    // Can't verify the shared grant is clean — don't claim enforced.
     if (settings === undefined) return 'bestEffort';
-
-    const allow = (settings.permissions as { allow?: unknown } | undefined)
-      ?.allow;
-    const hasWriteCapableRule =
-      Array.isArray(allow) &&
-      allow.some(
-        (rule) =>
-          typeof rule === 'string' &&
-          NON_READ_ONLY_RULE_PREFIXES.some((prefix) => rule.startsWith(prefix)),
-      );
-
-    return hasWriteCapableRule ? 'bestEffort' : this.readOnly.level;
+    const permissions = settings.permissions;
+    if (permissions === undefined) return this.readOnly.level;
+    if (
+      !permissions ||
+      typeof permissions !== 'object' ||
+      Array.isArray(permissions)
+    )
+      return 'bestEffort';
+    const allow = (permissions as { allow?: unknown }).allow;
+    if (allow === undefined) return this.readOnly.level;
+    return Array.isArray(allow) &&
+      allow.every(
+        (rule) => typeof rule === 'string' && /^read_file\(.+\)$/.test(rule),
+      )
+      ? this.readOnly.level
+      : 'bestEffort';
   }
 
   buildInvocation(req: RunRequest): Invocation {
     const instruction = `Read the file at ${sanitizePath(req.promptFilePath)} and follow the instructions within it.`;
     const args: string[] = [];
 
-    if (req.readOnlyPolicy !== 'none') {
-      args.push('--sandbox');
-    }
+    const restricted = req.readOnlyPolicy !== 'none';
+    if (restricted) args.push('--sandbox');
+    args.push(
+      '--settings',
+      JSON.stringify({
+        permissions: {
+          allow: [READ_ONLY_RULE],
+          ...(restricted
+            ? { deny: ['write_file(*)', 'command(*)', 'unsandboxed(*)'] }
+            : {}),
+        },
+      }),
+    );
 
     // Headless mode otherwise resolves "current directory" to agy's own
     // scratch dir rather than req.cwd, so this fixes path resolution for

@@ -1,9 +1,7 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  ANTIGRAVITY_SETTINGS_FILE,
   AntigravityAdapter,
-  ensureAntigravityReadOnlySettings,
   isAntigravityPermissionDenied,
 } from '../../../src/adapters/antigravity.js';
 import type { RunRequest, ToolConfig } from '../../../src/types.js';
@@ -20,26 +18,6 @@ vi.mock('node:fs', async () => {
     mkdirSync: vi.fn(),
   };
 });
-
-/** safeWriteFile writes to a temp path then renames it onto the real one —
- *  the final written content/mode land in the writeFileSync call, the
- *  final path lands in the renameSync call. */
-function lastWrittenSettings(): {
-  content: Record<string, unknown>;
-  mode: number | undefined;
-  finalPath: string;
-} {
-  const [, content, opts] = vi.mocked(writeFileSync).mock.calls.at(-1) as [
-    string,
-    string,
-    { mode?: number },
-  ];
-  const [, finalPath] = vi.mocked(renameSync).mock.calls.at(-1) as [
-    string,
-    string,
-  ];
-  return { content: JSON.parse(content), mode: opts.mode, finalPath };
-}
 
 describe('AntigravityAdapter', () => {
   const adapter = new AntigravityAdapter();
@@ -62,23 +40,13 @@ describe('AntigravityAdapter', () => {
     expect(adapter.modelFlag).toBe('--model');
   });
 
-  it('offers only the latest two Gemini tiers via agy', () => {
-    expect(adapter.models).toHaveLength(2);
-    expect(adapter.models[0].compoundId).toBe('antigravity-flash-high');
-    expect(adapter.models[0].extraFlags).toEqual([
-      '--model',
-      'gemini-3.6-flash-high',
+  it('uses the installed CLI default model', () => {
+    expect(adapter.models).toEqual([
+      expect.objectContaining({
+        compoundId: 'antigravity-default',
+        recommended: true,
+      }),
     ]);
-    expect(adapter.models[1].compoundId).toBe('antigravity-pro-high');
-    expect(adapter.models[1].extraFlags).toEqual([
-      '--model',
-      'gemini-3.1-pro-high',
-    ]);
-  });
-
-  it('only marks 3.6 Flash as recommended', () => {
-    expect(adapter.models[0].recommended).toBe(true);
-    expect(adapter.models[1].recommended).toBeFalsy();
   });
 
   describe('buildInvocation', () => {
@@ -86,6 +54,10 @@ describe('AntigravityAdapter', () => {
       const inv = adapter.buildInvocation(baseRequest);
       expect(inv.cmd).toBe('agy');
       expect(inv.args).toContain('--sandbox');
+      expect(
+        JSON.parse(inv.args[inv.args.indexOf('--settings') + 1]).permissions
+          .allow,
+      ).toEqual(['read_file(*)']);
       const addDirIdx = inv.args.indexOf('--add-dir');
       expect(addDirIdx).toBeGreaterThan(-1);
       expect(inv.args[addDirIdx + 1]).toBe('/tmp/repo');
@@ -254,6 +226,7 @@ describe('AntigravityAdapter', () => {
     });
 
     it.each([
+      'unknown_action(*)',
       'write_file(*)',
       'command(git)',
       'unsandboxed(npm)',
@@ -294,98 +267,5 @@ describe('isAntigravityPermissionDenied', () => {
   it('returns false for unrelated stderr', () => {
     expect(isAntigravityPermissionDenied('')).toBe(false);
     expect(isAntigravityPermissionDenied('some other warning')).toBe(false);
-  });
-});
-
-describe('ensureAntigravityReadOnlySettings', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('creates a fresh settings file with the read-only rule when none exists', async () => {
-    const fs = await import('node:fs');
-    vi.mocked(fs.existsSync).mockReturnValue(false);
-
-    ensureAntigravityReadOnlySettings();
-
-    expect(mkdirSync).toHaveBeenCalled();
-    const written = lastWrittenSettings();
-    expect(written.finalPath).toBe(ANTIGRAVITY_SETTINGS_FILE);
-    expect(written.mode).toBe(0o600);
-    expect(written.content.permissions.allow).toEqual(['read_file(*)']);
-  });
-
-  it('preserves existing unrelated fields and permission rules, including deny', async () => {
-    const fs = await import('node:fs');
-    vi.mocked(fs.existsSync).mockReturnValue(true);
-    vi.mocked(readFileSync).mockReturnValue(
-      JSON.stringify({
-        colorScheme: 'light',
-        enableTelemetry: false,
-        permissions: {
-          allow: ['mcp(chrome-devtools/*)'],
-          deny: ['read_url(*)'],
-        },
-      }),
-    );
-
-    ensureAntigravityReadOnlySettings();
-
-    const written = lastWrittenSettings();
-    expect(written.content.colorScheme).toBe('light');
-    expect(written.content.enableTelemetry).toBe(false);
-    expect(written.content.permissions.allow).toEqual([
-      'mcp(chrome-devtools/*)',
-      'read_file(*)',
-    ]);
-    expect(written.content.permissions.deny).toEqual(['read_url(*)']);
-  });
-
-  it('is a no-op when the rule is already present', async () => {
-    const fs = await import('node:fs');
-    vi.mocked(fs.existsSync).mockReturnValue(true);
-    vi.mocked(readFileSync).mockReturnValue(
-      JSON.stringify({ permissions: { allow: ['read_file(*)'] } }),
-    );
-
-    ensureAntigravityReadOnlySettings();
-
-    expect(writeFileSync).not.toHaveBeenCalled();
-  });
-
-  it('treats a non-array permissions.allow as empty rather than crashing or corrupting', async () => {
-    const fs = await import('node:fs');
-    vi.mocked(fs.existsSync).mockReturnValue(true);
-    vi.mocked(readFileSync).mockReturnValue(
-      JSON.stringify({ colorScheme: 'dark', permissions: { allow: 'oops' } }),
-    );
-
-    ensureAntigravityReadOnlySettings();
-
-    const written = lastWrittenSettings();
-    expect(written.content.colorScheme).toBe('dark');
-    expect(written.content.permissions.allow).toEqual(['read_file(*)']);
-  });
-
-  it('throws a clear, path-naming error on malformed JSON instead of a raw SyntaxError', async () => {
-    const fs = await import('node:fs');
-    vi.mocked(fs.existsSync).mockReturnValue(true);
-    vi.mocked(readFileSync).mockReturnValue('{ not valid json');
-
-    expect(() => ensureAntigravityReadOnlySettings()).toThrow(
-      ANTIGRAVITY_SETTINGS_FILE,
-    );
-    expect(writeFileSync).not.toHaveBeenCalled();
-  });
-
-  it('throws a clear error when the settings root is not a JSON object', async () => {
-    const fs = await import('node:fs');
-    vi.mocked(fs.existsSync).mockReturnValue(true);
-    vi.mocked(readFileSync).mockReturnValue('["not", "an", "object"]');
-
-    expect(() => ensureAntigravityReadOnlySettings()).toThrow(
-      ANTIGRAVITY_SETTINGS_FILE,
-    );
-    expect(writeFileSync).not.toHaveBeenCalled();
   });
 });

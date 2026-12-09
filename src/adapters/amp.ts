@@ -23,16 +23,27 @@ export class AmpAdapter extends BaseAdapter {
   commands = ['amp'];
   installUrl = 'https://ampcode.com';
   readOnly = { level: 'enforced' as const };
+  modelFlag = '--model';
   models = [
     {
-      id: 'smart',
-      name: 'Smart — Opus 4.6, most capable',
+      id: 'default',
+      name: 'Staff pick or configured default',
       recommended: true,
+      extraFlags: [],
+    },
+    {
+      id: 'gpt-6-astra',
+      name: 'OpenAI GPT-6 Astra',
+      extraFlags: ['--model', 'openai/gpt-6-astra'],
+    },
+    {
+      id: 'smart',
+      name: 'Smart (legacy mode)',
       extraFlags: ['-m', 'smart'],
     },
     {
       id: 'deep',
-      name: 'Deep — GPT-5.2 Codex, extended thinking',
+      name: 'Deep (legacy mode)',
       extraFlags: ['-m', 'deep'],
     },
   ];

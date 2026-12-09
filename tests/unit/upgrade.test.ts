@@ -20,7 +20,7 @@ describe('parseNpmLsVersion', () => {
   it('parses version from npm ls json', () => {
     const output = JSON.stringify({
       dependencies: {
-        counselors: { version: '0.3.4' },
+        '@luka2i/counselors': { version: '0.3.4' },
       },
     });
     expect(parseNpmLsVersion(output)).toBe('0.3.4');
