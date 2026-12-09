@@ -4,7 +4,7 @@ An independently maintained fork of [Counselors by Aaron Francis](https://github
 
 Fan out prompts to multiple AI coding agents in parallel.
 
-`counselors` dispatches the same prompt to Claude, Codex, Gemini, Antigravity, Grok, local models through Codex, Amp, or custom tools simultaneously, collects their responses, and writes everything to a structured output directory.
+`counselors` dispatches the same prompt to Claude, Codex, Gemini, Antigravity, Grok, local models, Amp, or custom tools simultaneously, collects their responses, and writes everything to a structured output directory.
 
 No MCP servers, no direct API integrations, no complex configuration. It just calls your locally installed CLI tools.
 
@@ -89,7 +89,7 @@ counselors run -t claude-default,codex-gpt-6.2-sol "Review src/api/ for security
 | OpenAI Codex | `codex` | enforced | [github](https://github.com/openai/codex) |
 | Gemini CLI | `gemini` | enforced | [github](https://github.com/google-gemini/gemini-cli) |
 | Grok CLI | `grok` | best effort | [docs](https://docs.grok.com/build/overview) |
-| Ollama / LM Studio | `codex` with a local profile | Codex read-only sandbox | [Codex CLI](https://developers.openai.com/codex/cli/reference/) |
+| Ollama / LM Studio | native CLI or `codex` profile | text-only or Codex read-only sandbox | [Codex CLI](https://developers.openai.com/codex/cli/reference/) |
 | Antigravity CLI | `antigravity` | depends on permissions | [docs](https://antigravity.google/docs/cli/install) |
 | Amp CLI | `amp` | enforced | [ampcode.com](https://ampcode.com) |
 | Custom | user-defined | configurable | — |
@@ -98,20 +98,20 @@ counselors run -t claude-default,codex-gpt-6.2-sol "Review src/api/ for security
 
 Run `counselors tools add grok` or `counselors tools add antigravity` and select the CLI default or enter a model ID available on your account. Grok uses the installed CLI login or `XAI_API_KEY`. The default profiles are `grok-default` and `antigravity-default`. Existing custom profiles can coexist with these names.
 
-Local profiles require a Codex CLI with `exec --oss --local-provider` support (tested with 0.174.0). Codex requires Ollama 0.13.4 or newer. Start the provider on its local endpoint and load a compatible tool-calling model. Use the exact ID from `ollama list` or LM Studio. Replace the example IDs with your own.
+Start the local server and load your model. The default driver uses `ollama run` or `lms chat` to send the prompt directly to the model. Use the exact ID from `ollama list` or `lms ls --llm`. Replace the example IDs with your own.
 
 ```bash
 counselors tools add-local ollama qwen2.5:7b
 counselors tools add-local lmstudio local-model-id
 counselors tools test ollama lmstudio
-counselors run -t ollama,lmstudio "Explain the error handling in this project."
+counselors run -t ollama,lmstudio -f review-with-code.md
 ```
 
 Run `counselors tools models` to inspect all model choices or `counselors tools models grok --json` to inspect one catalog. Grok and Antigravity query the installed CLI. Claude and Codex include presets from the December 9, 2026 CLI catalogs. Gemini lists CLI-supported IDs for eligible accounts. Amp supports its configured model, provider/model IDs and legacy modes. Use **Custom model** to select a model provided by your account.
 
 Set `"optIn": true` on a profile to run it only when explicitly selected by tool ID or group. Plain `run`, `loop`, and `tools test` use the default profiles.
 
-Each profile supports `run` and `loop`. Add `--name NAME` to configure more models from the same provider. Profiles deliver prompt text over stdin, disable Codex web search, and use Codex tools when repository access is needed. Model inference runs through the selected provider. The provider and Codex configuration control other network access.
+Each profile supports `run` and `loop`. Add `--name NAME` to configure more models from the same provider. Native chat receives the input text and bounded excerpts of previous round responses. Include relevant code in a prompt file for text-only review. For repository-aware models, pass `--driver codex` and use a Codex-compatible tool-calling model. That driver uses `codex exec --oss`, disables web search and requires compatible runtime versions (Ollama 0.13.4 or newer).
 
 ## Commands
 
@@ -575,6 +575,10 @@ npm run lint         # biome check
 ```
 
 Requires Node 20+. TypeScript with ESM, built with tsup, tested with vitest, linted with biome.
+
+### Preparing release binaries on macOS
+
+Use `npm run build:binaries` on macOS to build both Darwin and both Linux architectures. The default macOS build is ad hoc signed. Set `COUNSELORS_CODESIGN_IDENTITY` to a Developer ID Application identity to sign the Darwin executables with the hardened runtime and an Apple timestamp. Submit a ZIP of those final executables using `xcrun notarytool submit`. Verify that Apple returns `Accepted` before attaching the binaries and their SHA-256 checksums to the release.
 
 ## Known issues
 

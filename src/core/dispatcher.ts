@@ -28,6 +28,8 @@ export interface DispatchOptions {
   toolIds: string[];
   promptFilePath: string;
   promptContent: string;
+  textOnlyPrompt?: string;
+  onReportText?: (id: string, text: string) => void;
   outputDir: string;
   readOnlyPolicy: ReadOnlyLevel;
   cwd: string;
@@ -89,7 +91,9 @@ export async function dispatch(
       const toolTimeoutMs = toolTimeout * 1000;
 
       const req: RunRequest = {
-        prompt: promptContent,
+        prompt: toolConfig.inlinePriorOutputs
+          ? (options.textOnlyPrompt ?? promptContent)
+          : promptContent,
         promptFilePath,
         toolId: id,
         outputDir,
@@ -156,6 +160,8 @@ export async function dispatch(
 
       onProgress?.({ toolId: id, event: 'completed', report });
 
+      if (report.status === 'success')
+        options.onReportText?.(id, result.stdout);
       return report;
     }),
   );

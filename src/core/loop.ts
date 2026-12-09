@@ -57,6 +57,10 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     onProgress,
   } = options;
 
+  const needsText = toolIds.some((id) => config.tools[id]?.inlinePriorOutputs);
+  const contextBytes =
+    Math.max(0, Math.min(config.defaults.maxContextKb, 1024)) * 1024;
+  const priorText: string[] = [];
   const startTime = Date.now();
   const completedRounds: RoundManifest[] = [];
   let outcome: LoopResult['outcome'] = 'completed';
@@ -117,11 +121,28 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       safeWriteFile(roundPromptFile, roundPrompt);
 
       // Dispatch this round
+      // Text-only providers cannot open @file references. Keep bounded excerpts of
+      // actual responses in memory, without expanding paths supplied in prompts.
+      const textOnlyPrompt = priorText.length
+        ? `${promptContent}\n\nPrior round responses (review and refine):\n${priorText.join('\n')}`
+        : promptContent;
       const reports = await dispatch({
         config,
         toolIds,
         promptFilePath: roundPromptFile,
         promptContent: roundPrompt,
+        textOnlyPrompt,
+        onReportText:
+          needsText && contextBytes > 0
+            ? (id, text) => {
+                const limit = Math.floor(contextBytes / MAX_PRIOR_REPORT_REFS);
+                const excerpt = Buffer.from(text)
+                  .subarray(0, limit)
+                  .toString('utf8');
+                priorText.push(`Round ${round}, ${id}:\n${excerpt}`);
+                if (priorText.length > MAX_PRIOR_REPORT_REFS) priorText.shift();
+              }
+            : undefined,
         outputDir: roundDir,
         readOnlyPolicy,
         cwd,

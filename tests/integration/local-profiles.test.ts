@@ -25,9 +25,14 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'local-profiles-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
-  const codex = join(bin, 'codex');
-  writeFileSync(codex, '#!/bin/sh\ncat >/dev/null\nprintf "OK\\n"\n');
-  chmodSync(codex, 0o700);
+  for (const name of ['codex', 'ollama', 'lms']) {
+    const binary = join(bin, name);
+    writeFileSync(
+      binary,
+      '#!/bin/sh\ncat >> seen-stdin\nprintf "OK native-response-marker\\n"\n',
+    );
+    chmodSync(binary, 0o700);
+  }
   env = {
     ...process.env,
     XDG_CONFIG_HOME: dir,
@@ -49,6 +54,10 @@ describe('local model profiles', () => {
     );
     expect(call('tools', 'test', provider)).toContain('OK');
     call('run', '-t', provider, '-f', writePrompt());
+    call('loop', '-t', provider, '--rounds', '2', '-f', writePrompt());
+    expect(readFileSync(join(dir, 'seen-stdin'), 'utf8')).toContain(
+      'OK native-response-marker',
+    );
     const duplicate = spawnSync(
       process.execPath,
       [cli, 'tools', 'add-local', provider, 'another-model'],
@@ -56,6 +65,14 @@ describe('local model profiles', () => {
     );
     expect(duplicate.status).toBe(1);
     expect(readFileSync(file, 'utf8')).toBe(snapshot);
+  });
+  it('can use Codex for repository-aware local agents', () => {
+    call('tools', 'add-local', 'ollama', 'user/model:tag', '--driver', 'codex');
+    const cfg = JSON.parse(
+      readFileSync(join(dir, 'counselors', 'config.json'), 'utf8'),
+    );
+    expect(cfg.tools.ollama.adapter).toBe('codex');
+    expect(cfg.tools.ollama.extraFlags).toContain('--oss');
   });
   it('rejects an unsupported provider and an option-shaped model ID', () => {
     for (const args of [

@@ -43,7 +43,19 @@ for (const target of targets) {
   console.log(`Building ${outfile}...`);
   execFileSync('bun', args, { stdio: 'inherit' });
   if (process.platform === 'darwin' && target.suffix.startsWith('darwin-')) {
-    execFileSync('codesign', ['--force', '--sign', '-', outfile], {
+    const identity = process.env.COUNSELORS_CODESIGN_IDENTITY;
+    const signature = identity
+      ? [
+          '--options',
+          'runtime',
+          '--timestamp',
+          '--entitlements',
+          'scripts/bun-entitlements.plist',
+          '--sign',
+          identity,
+        ]
+      : ['--sign', '-'];
+    execFileSync('codesign', ['--force', ...signature, outfile], {
       stdio: 'inherit',
     });
     execFileSync('codesign', ['--verify', '--strict', outfile], {
