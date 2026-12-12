@@ -2,8 +2,13 @@ import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DEFAULT_MAX_CONTEXT_KB } from '../constants.js';
 import type { BranchDiff } from '../types.js';
-import { debug } from '../ui/logger.js';
-import { describeBranch, readDiff, resolveBranch } from './git-diff.js';
+import { debug, warn } from '../ui/logger.js';
+import {
+  branchOverview,
+  describeBranch,
+  readDiff,
+  resolveBranch,
+} from './git-diff.js';
 
 /** Return a fence delimiter that doesn't conflict with the content. */
 function safeFence(content: string): string {
@@ -116,7 +121,18 @@ export function gatherContext(
     const diff = readDiff(cwd, remaining, branch);
     if (diff) {
       const truncated = Buffer.byteLength(diff) > remaining;
-      const body = truncated ? truncateUtf8(diff, remaining) : diff;
+      let overview = '';
+      if (truncated && branch) {
+        warn(
+          `Branch diff truncated to ${remaining} bytes. Increase maxContextKb or narrow the review before relying on it.`,
+        );
+        const stat = branchOverview(cwd, branch);
+        if (stat && Buffer.byteLength(stat) + 2 < remaining / 4)
+          overview = `${stat}\n\n`;
+      }
+      const body = truncated
+        ? overview + truncateUtf8(diff, remaining - Buffer.byteLength(overview))
+        : diff;
       const fence = safeFence(body);
       if (branch) branch.truncated = truncated;
       const heading = branch

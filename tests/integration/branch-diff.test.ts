@@ -87,6 +87,25 @@ describe.skipIf(process.platform === 'win32')('branch review', () => {
     );
   });
   afterEach(() => rmSync(cwd, { recursive: true, force: true }));
+  it('marks unstaged changes beyond an exact staged byte budget', () => {
+    writeFileSync(join(cwd, 'code'), 'staged\n');
+    git('add', 'code');
+    const size = Buffer.byteLength(git('diff', '--staged')) + 1;
+    const configPath = join(cwd, 'counselors', 'config.json');
+    const config = JSON.parse(readFileSync(configPath, 'utf8'));
+    config.defaults = { maxContextKb: 1 };
+    writeFileSync(configPath, JSON.stringify(config));
+    writeFileSync(join(cwd, 'context'), 'a'.repeat(1024 - size));
+    const review = () =>
+      readFileSync(
+        run(['mkdir', 'Review', '--context', 'context', '--diff', 'working'])
+          .promptFilePath,
+        'utf8',
+      );
+    expect(review()).not.toContain('[truncated]');
+    writeFileSync(join(cwd, 'code'), 'unstaged\n');
+    expect(review()).toContain('[truncated]');
+  });
   it('compares a clean pushed branch, reports resolved commits and preserves the source file', () => {
     const file = join(cwd, 'agents', 'counselors', 'original', 'prompt.md');
     mkdirSync(dirname(file), { recursive: true });
@@ -199,5 +218,50 @@ describe.skipIf(process.platform === 'win32')('branch review', () => {
     expect(r.stdout).toContain(head);
     expect(existsSync(join(cwd, 'called'))).toBe(false);
     expect(existsSync(join(cwd, 'agents'))).toBe(false);
+  });
+  it('accepts a valid ref while Git tracing is enabled but rejects an ambiguous ref', () => {
+    const args = [
+      'run',
+      'Review',
+      '--dry-run',
+      '--diff',
+      'branch',
+      '--base',
+      'main',
+    ];
+    const withTrace = () =>
+      spawnSync(process.execPath, [cli, ...args], {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          HOME: cwd,
+          XDG_CONFIG_HOME: cwd,
+          GIT_TRACE: '1',
+        },
+      });
+    const result = withTrace();
+    expect(result.status, result.stderr).toBe(0);
+    git('tag', 'main', head);
+    expect(withTrace().stderr).toMatch(/ambiguous/);
+  });
+  it('warns and shows the change inventory even when later files do not fit', () => {
+    writeFileSync(join(cwd, 'aaa.txt'), 'x'.repeat(32000));
+    writeFileSync(join(cwd, 'zzz.ts'), 'export const hidden=true;');
+    git('add', 'aaa.txt', 'zzz.ts');
+    git('commit', '-qm', 'long first file');
+    writeFileSync(
+      join(cwd, '.counselors.json'),
+      JSON.stringify({ defaults: { maxContextKb: 4 } }),
+    );
+    const result = call(['mkdir', 'Review', ...flags]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain('truncated');
+    const prompt = readFileSync(
+      JSON.parse(result.stdout).promptFilePath,
+      'utf8',
+    );
+    expect(prompt).toContain('zzz.ts');
+    expect(prompt).not.toContain('export const hidden');
   });
 });

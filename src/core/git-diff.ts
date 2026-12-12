@@ -1,7 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import type { BranchDiff } from '../types.js';
 
-function git(cwd: string, args: string[], maxBuffer: number) {
+function git(
+  cwd: string,
+  args: string[],
+  maxBuffer: number,
+  captureWarnings = true,
+) {
   return spawnSync(
     'git',
     [
@@ -14,8 +19,13 @@ function git(cwd: string, args: string[], maxBuffer: number) {
     ],
     {
       cwd,
-      env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        LC_ALL: 'C',
+        GIT_NO_LAZY_FETCH: '1',
+        GIT_TERMINAL_PROMPT: '0',
+      },
+      stdio: ['ignore', 'pipe', captureWarnings ? 'pipe' : 'ignore'],
       timeout: 10_000,
       killSignal: 'SIGKILL',
       windowsHide: true,
@@ -29,7 +39,7 @@ function commit(cwd: string, args: string[], message: string) {
   const sha = result.stdout?.toString('utf8').trim();
   if (
     result.status !== 0 ||
-    result.stderr?.length ||
+    /refname .+ is ambiguous/.test(result.stderr?.toString('utf8') ?? '') ||
     !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)
   )
     throw new Error(message);
@@ -63,6 +73,30 @@ export function describeBranch(review: BranchDiff): string {
   return `Branch diff against ${review.base} (${review.baseCommit}), merge base ${review.mergeBase} to HEAD ${review.head}${review.truncated ? ' [truncated]' : ''}`;
 }
 
+const diffFlags = [
+  'diff',
+  '--no-ext-diff',
+  '--no-textconv',
+  '--no-color',
+  '--submodule=short',
+];
+
+export function branchOverview(cwd: string, branch: BranchDiff): string {
+  const result = git(
+    cwd,
+    [
+      ...diffFlags,
+      '--no-relative',
+      '--stat=80,54,32',
+      branch.mergeBase,
+      branch.head,
+      '--',
+    ],
+    8192,
+  );
+  return result.status === 0 ? result.stdout.toString('utf8').trimEnd() : '';
+}
+
 export function readDiff(
   cwd: string,
   maxBytes: number,
@@ -74,27 +108,20 @@ export function readDiff(
   const chunks: string[] = [];
   let remaining = maxBytes;
   for (const range of ranges) {
-    if (remaining <= 0) break;
+    // Even at an exact boundary, probe for an unstaged tail.
+    if (remaining < 0) break;
     const result = git(
       cwd,
-      [
-        'diff',
-        '--no-ext-diff',
-        '--no-textconv',
-        '--no-color',
-        ...(branch ? ['--no-relative'] : []),
-        '--submodule=short',
-        ...range,
-        '--',
-      ],
+      [...diffFlags, ...(branch ? ['--no-relative'] : []), ...range, '--'],
       remaining + 4,
+      false,
     );
     // Node keeps the prefix when a child exceeds maxBuffer. Never treat
     // arbitrary Git failures as a partial or empty branch comparison.
-    if (
-      (result.error as NodeJS.ErrnoException | undefined)?.code !== 'ENOBUFS' &&
-      (result.error || result.status !== 0)
-    ) {
+    const clipped =
+      (result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS' &&
+      result.stdout?.length > remaining;
+    if (!clipped && (result.error || result.status !== 0)) {
       if (branch) throw new Error('Cannot read the requested branch diff.');
       return '';
     }
