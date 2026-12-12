@@ -64,7 +64,7 @@ export function prepareComparison(
   config: Config,
   toolIds: string[],
   policy: ReadOnlyLevel,
-  clean = false,
+  minimal = false,
 ) {
   if (toolId === undefined) return;
   if (!SAFE_ID_RE.test(toolId) || !Object.hasOwn(config.tools, toolId))
@@ -197,7 +197,7 @@ export function prepareComparison(
           retry,
           deadlineMs,
           synthesis: true,
-          clean,
+          minimal,
         });
         if (
           !report.outputFile &&

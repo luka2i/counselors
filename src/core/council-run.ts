@@ -4,8 +4,8 @@ import pLimit from 'p-limit';
 import { z } from 'zod';
 import { SAFE_ID_RE } from '../constants.js';
 import type {
-  CleanPlan,
   Config,
+  MinimalPlan,
   ReadOnlyLevel,
   RunManifest,
   ToolReport,
@@ -59,7 +59,7 @@ export function savedAnswers(folder: string, ids: string[]) {
 }
 
 export interface CouncilPlan {
-  clean?: CleanPlan;
+  minimal?: MinimalPlan;
   members: string[];
   voters: string[];
   answerOnly?: string[];
@@ -206,7 +206,7 @@ export async function runCouncil(
       promptContent,
       synthesis: true,
       council: true,
-      clean: Boolean(plan.clean),
+      minimal: Boolean(plan.minimal),
       onProgress: ({ event }) => {
         if (event === 'started') result.launchedCalls++;
       },
@@ -241,7 +241,7 @@ export async function runCouncil(
           prompt: 'Council question (prompt.md)',
           promptSource,
           tools: result.answers,
-          clean: plan.clean,
+          minimal: plan.minimal,
           readOnlyPolicy: policy,
         } satisfies RunManifest,
         null,

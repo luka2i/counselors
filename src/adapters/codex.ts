@@ -47,8 +47,8 @@ export class CodexAdapter extends BaseAdapter {
       args.push(...req.extraFlags);
     }
 
-    if (req.council || req.clean) args.push('--ephemeral');
-    if (req.clean) {
+    if (req.council || req.minimal) args.push('--ephemeral');
+    if (req.minimal) {
       if (!req.extraFlags?.includes('--ignore-user-config'))
         args.push('--ignore-user-config');
       args.push(

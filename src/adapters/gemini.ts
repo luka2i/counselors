@@ -31,7 +31,7 @@ export class GeminiAdapter extends BaseAdapter {
 
     if (this.isIsolated(req)) {
       args.push('--extensions', '', '--policy', './comparison.toml');
-      if (req.clean) args.push('--allowed-mcp-server-names', '');
+      if (req.minimal) args.push('--allowed-mcp-server-names', '');
     } else if (req.readOnlyPolicy !== 'none') {
       args.push(
         '--extensions',
@@ -57,7 +57,7 @@ export class GeminiAdapter extends BaseAdapter {
     return {
       cmd: req.binary ?? 'gemini',
       args,
-      stdin: req.clean ? req.prompt : prompt,
+      stdin: req.minimal ? req.prompt : prompt,
       cwd: req.cwd,
     };
   }

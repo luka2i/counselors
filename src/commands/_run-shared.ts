@@ -215,7 +215,7 @@ const internalToCli = new Map(READ_ONLY_MAP.map(([c, i]) => [i, c]));
 export function resolveReadOnlyPolicy(
   readOnlyInput: string | undefined,
   config: Config,
-  clean = false,
+  minimal = false,
 ): ReadOnlyLevel | null {
   const input =
     readOnlyInput ??
@@ -229,9 +229,9 @@ export function resolveReadOnlyPolicy(
     process.exitCode = 1;
     return null;
   }
-  if (clean && policy === 'none') {
+  if (minimal && policy === 'none') {
     if (readOnlyInput === 'off')
-      throw new Error('Clean mode requires read-only dispatch.');
+      throw new Error('Minimal mode requires read-only dispatch.');
     return 'bestEffort';
   }
   return policy;
@@ -240,7 +240,7 @@ export function resolveReadOnlyPolicy(
 // ── Prompt resolution ──
 
 export interface PromptOpts extends ContextOptions {
-  clean?: boolean;
+  minimal?: boolean;
   file?: string;
   enrichStdinPrompt?: boolean;
 }
@@ -285,7 +285,7 @@ export async function resolvePrompt(
   if (promptArg) {
     return {
       branchDiff,
-      promptContent: opts.clean
+      promptContent: opts.minimal
         ? context
           ? `${promptArg}\n\n${context}`
           : promptArg
@@ -315,7 +315,7 @@ export async function resolvePrompt(
     return null;
   }
 
-  const enrichStdinPrompt = opts.enrichStdinPrompt ?? !opts.clean;
+  const enrichStdinPrompt = opts.enrichStdinPrompt ?? !opts.minimal;
   return {
     branchDiff,
     promptContent: enrichStdinPrompt
@@ -393,17 +393,17 @@ export function buildDryRunInvocations(
   outputDir: string,
   readOnlyPolicy: ReadOnlyLevel,
   cwd: string,
-  clean = false,
+  minimal = false,
 ) {
-  if (clean) cwd = '<isolated-workspace>';
-  const promptFilePath = clean
+  if (minimal) cwd = '<isolated-workspace>';
+  const promptFilePath = minimal
     ? '<isolated-workspace>/prompt.md'
     : resolve(outputDir, 'prompt.md');
   return toolIds.map((id) => {
     const toolConfig = config.tools[id];
     const adapter = resolveAdapter(id, toolConfig);
     const inv = adapter.buildInvocation({
-      ...(clean && { clean: true }),
+      ...(minimal && { minimal: true }),
       prompt: promptContent,
       promptFilePath,
       toolId: id,

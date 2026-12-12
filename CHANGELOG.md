@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Run `run`, `loop` and `council` with `--clean` to isolate prompts and suppress skills and plugins where supported. Use `--clean-strict` to stop before any model calls when a required profile has partial support. Clean loops skip discovery and prompt writing.
+- Run `run`, `loop` and `council` with `--minimal` to isolate prompts and suppress skills and plugins where supported. Use `--minimal-strict` to stop before any model calls when a required profile has partial support. Loops with `--minimal` skip discovery and prompt writing.
 - Plan a `council` vote without spending quota. Approve a maximum number of CLI invocations with `--max-calls` or reuse a saved round with `--from`.
 - Collect blind peer scores in balanced random order, inspect the local tally and optionally ask a final writer for a synthesis. Use `--judge` for a single combined review.
 - Save a chair and answer-only members per group. Accept unanimous full-answer decisions locally, send unresolved votes to a designated chair or prepare a blind handoff with `--chair host`. Report actual CLI launches alongside the planned maximum.

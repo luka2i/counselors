@@ -1,9 +1,13 @@
 import { resolve } from 'node:path';
 import type { Command } from 'commander';
-import { type CleanOptions, cleanFlags, prepareClean } from '../core/clean.js';
 import { prepareComparison, saveReview } from '../core/comparison.js';
 import { dispatch } from '../core/dispatcher.js';
 import { describeBranch } from '../core/git-diff.js';
+import {
+  type MinimalOptions,
+  minimalFlags,
+  prepareMinimal,
+} from '../core/minimal.js';
 import { generateSlug } from '../core/prompt-builder.js';
 import { eligibleToolIds } from '../core/read-only.js';
 import { synthesize } from '../core/synthesis.js';
@@ -22,7 +26,7 @@ import {
 } from './_run-shared.js';
 
 export function registerRunCommand(program: Command): void {
-  cleanFlags(program.command('run [prompt]'))
+  minimalFlags(program.command('run [prompt]'))
     .description('Dispatch prompt to configured AI tools in parallel')
     .option('-f, --file <path>', 'Use a pre-built prompt file (no wrapping)')
     .option('-t, --tools <tools>', 'Comma-separated list of tools to use')
@@ -58,7 +62,7 @@ export function registerRunCommand(program: Command): void {
     .action(
       async (
         promptArg: string | undefined,
-        opts: CleanOptions & {
+        opts: MinimalOptions & {
           file?: string;
           tools?: string;
           group?: string;
@@ -86,7 +90,7 @@ export function registerRunCommand(program: Command): void {
         const readOnlyPolicy = resolveReadOnlyPolicy(
           opts.readOnly,
           config,
-          opts.clean || opts.cleanStrict,
+          opts.minimal || opts.minimalStrict,
         );
         if (!readOnlyPolicy) return;
 
@@ -96,9 +100,12 @@ export function registerRunCommand(program: Command): void {
           readOnlyPolicy,
         );
 
-        const clean = prepareClean(
+        const minimal = prepareMinimal(
           config,
-          [...(opts.cleanStrict ? resolved.toolIds : toolIds), opts.synthesize],
+          [
+            ...(opts.minimalStrict ? resolved.toolIds : toolIds),
+            opts.synthesize,
+          ],
           opts,
         );
         const comparison = prepareComparison(
@@ -106,13 +113,13 @@ export function registerRunCommand(program: Command): void {
           config,
           toolIds,
           readOnlyPolicy,
-          Boolean(clean),
+          Boolean(minimal),
         );
 
         // Resolve prompt
         const prompt = await resolvePrompt(
           promptArg,
-          { ...opts, clean: Boolean(clean) },
+          { ...opts, minimal: Boolean(minimal) },
           cwd,
           config,
         );
@@ -131,7 +138,7 @@ export function registerRunCommand(program: Command): void {
             dryOutputDir,
             readOnlyPolicy,
             cwd,
-            Boolean(clean),
+            Boolean(minimal),
           );
           info(formatDryRun(invocations));
           if (comparison) info(comparison.description);
@@ -162,7 +169,7 @@ export function registerRunCommand(program: Command): void {
         let reports: ToolReport[];
         try {
           reports = await dispatch({
-            clean: Boolean(clean),
+            minimal: Boolean(minimal),
             onReportText: comparison?.capture,
             retry,
             config,
@@ -185,7 +192,7 @@ export function registerRunCommand(program: Command): void {
 
         // Build manifest
         const manifest: RunManifest = {
-          clean,
+          minimal,
           timestamp: new Date().toISOString(),
           slug,
           prompt: promptLabel,

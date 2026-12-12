@@ -9,7 +9,7 @@ import { synthesize } from './synthesis.js';
 import { type RetryPolicy, waitForDelay } from './timing.js';
 
 export interface LoopOptions {
-  clean?: boolean;
+  minimal?: boolean;
   retry?: RetryPolicy;
   roundDelayMs?: number;
   onRoundDelay?: (delayMs: number, round: number) => void;
@@ -65,7 +65,8 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   } = options;
 
   const needsText =
-    options.clean || toolIds.some((id) => config.tools[id]?.inlinePriorOutputs);
+    options.minimal ||
+    toolIds.some((id) => config.tools[id]?.inlinePriorOutputs);
   const contextBytes =
     Math.max(0, Math.min(config.defaults.maxContextKb, 1024)) * 1024;
   const priorText: string[] = [];
@@ -123,7 +124,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       mkdirSync(roundDir, { recursive: true });
 
       const roundPromptFile = resolve(roundDir, 'prompt.md');
-      const paths = options.clean
+      const paths = options.minimal
         ? []
         : collectPriorOutputPaths(outputDir, completedRounds);
 
@@ -132,14 +133,14 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       const textOnlyPrompt = priorText.length
         ? `${promptContent}\n\nPrior round responses (review and refine):\n${priorText.join('\n')}`
         : promptContent;
-      const roundPrompt = options.clean
+      const roundPrompt = options.minimal
         ? textOnlyPrompt
         : paths.length
           ? augmentPromptWithPriorOutputs(promptContent, paths)
           : promptContent;
       safeWriteFile(roundPromptFile, roundPrompt);
       const reports = await dispatch({
-        clean: options.clean,
+        minimal: options.minimal,
         retry: options.retry,
         deadlineMs: deadline,
         config,

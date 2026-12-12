@@ -2,7 +2,6 @@ import { resolve } from 'node:path';
 import type { Command } from 'commander';
 import { resolveAdapter } from '../adapters/index.js';
 import { SAFE_ID_RE } from '../constants.js';
-import { type CleanOptions, cleanFlags, prepareClean } from '../core/clean.js';
 import { stricterReadOnly } from '../core/config.js';
 import { parseWeights } from '../core/council.js';
 import {
@@ -15,6 +14,11 @@ import {
   runCouncil,
   savedAnswers,
 } from '../core/council-run.js';
+import {
+  type MinimalOptions,
+  minimalFlags,
+  prepareMinimal,
+} from '../core/minimal.js';
 import { generateSlug, resolveOutputDir } from '../core/prompt-builder.js';
 import { eligibleToolIds } from '../core/read-only.js';
 import { info } from '../ui/logger.js';
@@ -24,7 +28,7 @@ import {
   resolveTools,
 } from './_run-shared.js';
 
-interface Options extends RoleOptions, CleanOptions {
+interface Options extends RoleOptions, MinimalOptions {
   group?: string;
   tools?: string;
   from?: string;
@@ -42,8 +46,8 @@ interface Options extends RoleOptions, CleanOptions {
 function describe(plan: CouncilPlan) {
   return [
     `Council: ${plan.members.join(', ')}`,
-    ...(plan.clean
-      ? ['Clean mode uses isolated workspaces for all model calls.']
+    ...(plan.minimal
+      ? ['Minimal mode uses isolated workspaces for all model calls.']
       : []),
     `Up to ${plan.totalCalls} CLI invocation${plan.totalCalls === 1 ? '' : 's'} (answers ${plan.answerCalls}, ballots ${plan.ballotCalls}, separate synthesis ${plan.synthesisCalls}).`,
     plan.judge
@@ -154,7 +158,7 @@ async function council(promptArg: string | undefined, opts: Options) {
       resolveAdapter(id, tool).validateRestrictedFlags?.(tool.extraFlags ?? []);
     }
   }
-  const clean = prepareClean(
+  const minimal = prepareMinimal(
     config,
     [...(opts.from ? [] : members), ...voters, finalWriter],
     opts,
@@ -169,7 +173,7 @@ async function council(promptArg: string | undefined, opts: Options) {
   const synthesisCalls = finalWriter ? 1 : 0;
   const totalCalls = answerCalls + ballotCalls + synthesisCalls;
   const plan: CouncilPlan = {
-    clean,
+    minimal,
     members,
     voters,
     chair,
@@ -255,7 +259,7 @@ async function council(promptArg: string | undefined, opts: Options) {
 }
 
 export function registerCouncilCommand(program: Command) {
-  cleanFlags(program.command('council [prompt]'))
+  minimalFlags(program.command('council [prompt]'))
     .description(
       'Plan a blind vote. No model calls unless approved with --max-calls.',
     )

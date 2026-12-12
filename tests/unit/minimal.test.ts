@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getAdapter, getBuiltInToolIds } from '../../src/adapters/index.js';
-import { prepareClean } from '../../src/core/clean.js';
+import { prepareMinimal } from '../../src/core/minimal.js';
 import { localFlags } from '../../src/core/model-catalog.js';
 import { ConfigSchema, type ToolConfig } from '../../src/types.js';
 
@@ -22,21 +22,21 @@ function profile(
     },
   });
 }
-const strict = { cleanStrict: true };
+const strict = { minimalStrict: true };
 const plan = { strict: true, partial: [] };
 
-describe('clean profile checks', () => {
+describe('minimal profile checks', () => {
   it('leaves profiles and flags alone unless requested', () => {
     const cfg = profile('custom', ['--plugin-dir', 'foo']);
-    expect(prepareClean(cfg, ['member'], {})).toBeUndefined();
+    expect(prepareMinimal(cfg, ['member'], {})).toBeUndefined();
     for (const adapter of getBuiltInToolIds()) {
       const cfg = profile(adapter);
       if (['codex', 'claude'].includes(adapter)) {
         expect(
-          prepareClean(cfg, ['member', undefined, 'member'], strict),
+          prepareMinimal(cfg, ['member', undefined, 'member'], strict),
         ).toEqual(plan);
       } else
-        expect(() => prepareClean(cfg, ['member'], strict)).toThrow(
+        expect(() => prepareMinimal(cfg, ['member'], strict)).toThrow(
           /stopped before dispatch|does not support/,
         );
     }
@@ -59,8 +59,10 @@ describe('clean profile checks', () => {
     'rejects incompatible %s flags %j even in best-effort mode',
     (adapter, flags) => {
       expect(() =>
-        prepareClean(profile(adapter, [...flags]), ['member'], { clean: true }),
-      ).toThrow(/Clean mode/);
+        prepareMinimal(profile(adapter, [...flags]), ['member'], {
+          minimal: true,
+        }),
+      ).toThrow(/Minimal mode/);
     },
   );
   it.each(['ollama', 'lmstudio'])(
@@ -73,9 +75,11 @@ describe('clean profile checks', () => {
         stdin: true,
         inlinePriorOutputs: true,
       });
-      expect(prepareClean(native, ['member'], strict)).toEqual(plan);
+      expect(prepareMinimal(native, ['member'], strict)).toEqual(plan);
       native.tools.member.readOnly.flags = ['--plugin'];
-      expect(() => prepareClean(native, ['member'], strict)).toThrow(/custom/);
+      expect(() => prepareMinimal(native, ['member'], strict)).toThrow(
+        /custom/,
+      );
       const flags = [
         '--ignore-user-config',
         '--oss',
@@ -85,7 +89,7 @@ describe('clean profile checks', () => {
         'org/model:1.0',
       ];
       const cfg = profile('codex', flags);
-      expect(prepareClean(cfg, ['member'], strict)).toEqual(plan);
+      expect(prepareMinimal(cfg, ['member'], strict)).toEqual(plan);
       const args = getAdapter('codex').buildInvocation({
         toolId: 'member',
         timeout: 60,
@@ -93,7 +97,7 @@ describe('clean profile checks', () => {
         promptFilePath: 'prompt.md',
         cwd: '.',
         outputDir: '.',
-        clean: true,
+        minimal: true,
         readOnlyPolicy: 'enforced',
         extraFlags: flags,
       }).args;

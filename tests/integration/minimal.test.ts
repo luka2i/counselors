@@ -63,9 +63,9 @@ function calls() {
   return rows;
 }
 
-describe('clean dispatch without inference services', () => {
+describe('minimal dispatch without inference services', () => {
   beforeEach(() => {
-    cwd = mkdtempSync(join(tmpdir(), 'test-clean-'));
+    cwd = mkdtempSync(join(tmpdir(), 'test-minimal-'));
     log = join(cwd, 'calls.jsonl');
     mkdirSync(join(cwd, 'counselors'));
     writeFileSync(join(cwd, 'AGENTS.md'), 'Do not send project instructions.');
@@ -134,15 +134,15 @@ if(text.startsWith('Judge each')){
       'run',
       '-g',
       'top',
-      '--clean',
+      '--minimal',
       '--dry-run',
       'Question',
     );
     expect(preview.status, preview.stderr).toBe(0);
     expect(preview.stdout).toContain('--safe-mode');
     expect(preview.stdout).toContain('skip_host_skill_discovery');
-    expect(preview.stderr).toContain('Partial clean mode for gamma');
-    expect(preview.stderr).toContain('Partial clean mode for delta');
+    expect(preview.stderr).toContain('Partial support for --minimal on gamma');
+    expect(preview.stderr).toContain('Partial support for --minimal on delta');
     for (const args of [
       ['run', '-g', 'top'],
       ['run', '-t', 'alpha,gamma', '--read-only', 'strict'],
@@ -150,9 +150,9 @@ if(text.startsWith('Judge each')){
       ['loop', '-t', 'alpha', '--synthesize', 'delta'],
       ['council', '-t', 'alpha,beta', '--judge', 'gamma', '--max-calls', '3'],
     ]) {
-      const r = command(...args, '--clean-strict', 'Question');
+      const r = command(...args, '--minimal-strict', 'Question');
       expect(r.status).toBe(1);
-      expect(r.stderr).toContain('--clean-strict stopped before dispatch');
+      expect(r.stderr).toContain('--minimal-strict stopped before dispatch');
     }
     for (const args of [
       ['run', '--read-only', 'off'],
@@ -160,13 +160,13 @@ if(text.startsWith('Judge each')){
       ['loop', '--discovery-tool', 'alpha'],
     ])
       expect(
-        command(...args, '-t', 'alpha', '--clean', 'Question').status,
+        command(...args, '-t', 'alpha', '--minimal', 'Question').status,
       ).toBe(1);
     expect(existsSync(log)).toBe(false);
   });
   it('keeps one invocation per author, isolates each CLI and records partial support', () => {
-    const result = run('run', '-g', 'top', '--clean', 'Question');
-    expect(result.clean).toEqual({
+    const result = run('run', '-g', 'top', '--minimal', 'Question');
+    expect(result.minimal).toEqual({
       strict: false,
       partial: ['gamma', 'delta'],
     });
@@ -213,8 +213,8 @@ if(text.startsWith('Judge each')){
     expect(agy.args.join(' ')).not.toContain('read_file(*)');
   });
   it('applies adapter policies only in temporary workspaces', () => {
-    const r = run('run', '-t', 'amp,gemini,opencode', '--clean', 'Question');
-    expect(r.clean.partial).toEqual(['amp', 'gemini', 'opencode']);
+    const r = run('run', '-t', 'amp,gemini,opencode', '--minimal', 'Question');
+    expect(r.minimal.partial).toEqual(['amp', 'gemini', 'opencode']);
     const rows = calls();
     expect(rows.every((r) => r.stdin === 'Question')).toBe(true);
     expect(rows.find((r) => r.name === 'amp')?.settings).toMatchObject({
@@ -235,14 +235,14 @@ if(text.startsWith('Judge each')){
       'run',
       '-t',
       'alpha,beta',
-      '--clean-strict',
+      '--minimal-strict',
       '--context',
       'notes.txt',
       '--synthesize',
       'alpha',
       'Question',
     );
-    expect(r.clean).toEqual({ strict: true, partial: [] });
+    expect(r.minimal).toEqual({ strict: true, partial: [] });
     const rows = calls();
     expect(rows).toHaveLength(3);
     expect(rows[0].text).toContain('Some context');
@@ -251,19 +251,19 @@ if(text.startsWith('Judge each')){
     expect(rows[2].text).toContain('Reply from beta');
   });
   it('skips discovery and passes bounded inline excerpts to the next round', () => {
-    run('loop', '-t', 'alpha', '--clean', '--rounds', '2', 'Question');
+    run('loop', '-t', 'alpha', '--minimal', '--rounds', '2', 'Question');
     const rows = calls();
     expect(rows).toHaveLength(2);
     expect(rows[0].stdin).toBe('Question');
     expect(rows[1].stdin).toContain('Reply from alpha');
     expect(rows[1].stdin).not.toContain('round-1/');
   });
-  it('preserves the council budget and cleans answers, votes and synthesis', () => {
+  it('preserves the council budget in minimal mode for answers, votes and synthesis', () => {
     const r = run(
       'council',
       '-g',
       'top',
-      '--clean',
+      '--minimal',
       '--max-calls',
       '9',
       '--synthesize',
@@ -271,7 +271,7 @@ if(text.startsWith('Judge each')){
       'Question',
     );
     expect(r.launchedCalls).toBe(9);
-    expect(r.plan.clean.partial).toEqual(['gamma', 'delta']);
+    expect(r.plan.minimal.partial).toEqual(['gamma', 'delta']);
     const rows = calls();
     expect(rows).toHaveLength(9);
     expect(rows.filter((r) => r.args.includes('--safe-mode'))).toHaveLength(3);
@@ -281,7 +281,7 @@ if(text.startsWith('Judge each')){
       'council',
       '-g',
       'top',
-      '--clean-strict',
+      '--minimal-strict',
       '--from',
       r.outputDir,
       '--judge',
@@ -289,16 +289,16 @@ if(text.startsWith('Judge each')){
     );
     expect(reuse.plan).toMatchObject({
       totalCalls: 1,
-      clean: { strict: true, partial: [] },
+      minimal: { strict: true, partial: [] },
     });
     expect(calls()).toHaveLength(9);
   });
-  it('reapplies clean controls in a fresh directory on explicit retry', () => {
+  it('reapplies minimal controls in a fresh directory on explicit retry', () => {
     const result = run(
       'run',
       '-t',
       'alpha',
-      '--clean',
+      '--minimal',
       '--retries',
       '1',
       '--retry-delay',
@@ -311,7 +311,7 @@ if(text.startsWith('Judge each')){
     expect(rows.every((r) => r.args.includes('--safe-mode'))).toBe(true);
   });
   it('removes the workspace after provider failure without falling back', () => {
-    command('run', '-t', 'alpha', '--clean', 'fail');
+    command('run', '-t', 'alpha', '--minimal', 'fail');
     expect(calls()).toHaveLength(1);
   });
 });

@@ -62,13 +62,13 @@ export type Config = z.infer<typeof ConfigSchema>;
 
 // ── Runtime types ──
 
-export interface CleanPlan {
+export interface MinimalPlan {
   strict: boolean;
   partial: string[];
 }
 
 export interface RunRequest {
-  clean?: boolean;
+  minimal?: boolean;
   council?: boolean;
   synthesis?: boolean;
   prompt: string;
@@ -216,7 +216,7 @@ export interface SynthesisReport {
 }
 
 export interface RunManifest {
-  clean?: CleanPlan;
+  minimal?: MinimalPlan;
   synthesis?: SynthesisReport;
   branchDiff?: BranchDiff;
   timestamp: string;

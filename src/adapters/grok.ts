@@ -42,8 +42,8 @@ export class GrokAdapter extends ReviewAgent {
         getBinaryVersion(cmd),
         this.preview === 'cursor',
       );
-      if (req.clean && protocol === 'legacy-cursor')
-        throw new Error('Clean mode requires unified Grok Build.');
+      if (req.minimal && protocol === 'legacy-cursor')
+        throw new Error('Minimal mode requires unified Grok Build.');
       if (protocol === 'legacy-cursor')
         return this.legacyInvocation(req, flags);
       if (!protocol)
@@ -64,8 +64,8 @@ export class GrokAdapter extends ReviewAgent {
         'Write',
       );
     }
-    if (req.council || req.clean) args.push('--no-memory');
-    if (req.clean) args.push('--verbatim');
+    if (req.council || req.minimal) args.push('--no-memory');
+    if (req.minimal) args.push('--verbatim');
     if (this.isIsolated(req)) {
       args.push(
         '--disable-web-search',
@@ -84,12 +84,12 @@ export class GrokAdapter extends ReviewAgent {
       args,
       cwd: req.cwd,
       env:
-        req.clean || process.env.XAI_API_KEY
+        req.minimal || process.env.XAI_API_KEY
           ? {
               ...(process.env.XAI_API_KEY && {
                 XAI_API_KEY: process.env.XAI_API_KEY,
               }),
-              ...(req.clean && {
+              ...(req.minimal && {
                 GROK_CLAUDE_SKILLS_ENABLED: '0',
                 GROK_CURSOR_SKILLS_ENABLED: '0',
                 GROK_CLAUDE_HOOKS_ENABLED: '0',

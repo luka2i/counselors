@@ -1,13 +1,17 @@
 import { join } from 'node:path';
 import type { Command } from 'commander';
 import { getExecutionBoilerplate } from '../core/boilerplate.js';
-import { type CleanOptions, cleanFlags, prepareClean } from '../core/clean.js';
 import { parseDurationMs } from '../core/cleanup.js';
 import { prepareComparison, saveReview } from '../core/comparison.js';
 import { stricterReadOnly } from '../core/config.js';
 import { reviewContext } from '../core/context.js';
 import { describeBranch } from '../core/git-diff.js';
 import { runLoop } from '../core/loop.js';
+import {
+  type MinimalOptions,
+  minimalFlags,
+  prepareMinimal,
+} from '../core/minimal.js';
 import { generateSlug } from '../core/prompt-builder.js';
 import { writePrompt } from '../core/prompt-writer.js';
 import { eligibleToolIds } from '../core/read-only.js';
@@ -39,7 +43,7 @@ function withExecutionBoilerplate(promptContent: string): string {
 }
 
 export function registerLoopCommand(program: Command): void {
-  const loopCmd = cleanFlags(program.command('loop [prompt]'))
+  const loopCmd = minimalFlags(program.command('loop [prompt]'))
     .description(
       'Multi-round dispatch — tools (agents) iterate, seeing prior outputs each round',
     )
@@ -102,7 +106,7 @@ export function registerLoopCommand(program: Command): void {
   loopCmd.action(
     async (
       promptArg: string | undefined,
-      opts: CleanOptions & {
+      opts: MinimalOptions & {
         file?: string;
         tools?: string;
         group?: string;
@@ -160,7 +164,7 @@ export function registerLoopCommand(program: Command): void {
       let readOnlyPolicy = resolveReadOnlyPolicy(
         opts.readOnly,
         config,
-        opts.clean || opts.cleanStrict,
+        opts.minimal || opts.minimalStrict,
       );
       if (!readOnlyPolicy) return;
 
@@ -205,11 +209,11 @@ export function registerLoopCommand(program: Command): void {
       }
 
       if (
-        (opts.clean || opts.cleanStrict) &&
+        (opts.minimal || opts.minimalStrict) &&
         (opts.preset || opts.discoveryTool)
       )
         throw new Error(
-          'Clean loops use supplied text only. Omit --preset and --discovery-tool.',
+          'Loops with --minimal use supplied text only. Omit --preset and --discovery-tool.',
         );
       // Resolve preset
       let preset: PresetDefinition | undefined;
@@ -239,9 +243,9 @@ export function registerLoopCommand(program: Command): void {
 
       const toolIds = eligibleToolIds(config, resolved.toolIds, readOnlyPolicy);
 
-      const clean = prepareClean(
+      const minimal = prepareMinimal(
         config,
-        [...(opts.cleanStrict ? resolved.toolIds : toolIds), opts.synthesize],
+        [...(opts.minimalStrict ? resolved.toolIds : toolIds), opts.synthesize],
         opts,
       );
       const comparison = prepareComparison(
@@ -249,7 +253,7 @@ export function registerLoopCommand(program: Command): void {
         config,
         toolIds,
         readOnlyPolicy,
-        Boolean(clean),
+        Boolean(minimal),
       );
 
       // Attach context after any prompt-writing phase so it cannot be lost.
@@ -356,7 +360,7 @@ export function registerLoopCommand(program: Command): void {
           {
             file: opts.file,
             enrichStdinPrompt: false,
-            clean: Boolean(clean),
+            minimal: Boolean(minimal),
           },
           cwd,
           config,
@@ -368,7 +372,7 @@ export function registerLoopCommand(program: Command): void {
 
         const shouldEnhanceInline =
           promptSource === 'inline' &&
-          !clean &&
+          !minimal &&
           opts.inlineEnhancement !== false;
         if (shouldEnhanceInline) {
           const discoveryToolId = getDiscoveryToolId();
@@ -435,7 +439,7 @@ export function registerLoopCommand(program: Command): void {
       }
 
       if (review.text) promptContent += `\n\n## Context\n\n${review.text}`;
-      if (!clean) promptContent = withExecutionBoilerplate(promptContent);
+      if (!minimal) promptContent = withExecutionBoilerplate(promptContent);
 
       if (!slug) slug = generateSlug('loop');
 
@@ -450,7 +454,7 @@ export function registerLoopCommand(program: Command): void {
           dryOutputDir,
           readOnlyPolicy,
           cwd,
-          Boolean(clean),
+          Boolean(minimal),
         );
         info(formatDryRun(invocations));
         if (comparison) info(comparison.description);
@@ -491,7 +495,7 @@ export function registerLoopCommand(program: Command): void {
 
       try {
         const loopResult = await runLoop({
-          clean: Boolean(clean),
+          minimal: Boolean(minimal),
           reserveComparison: !!comparison,
           onReportText: comparison?.capture,
           retry,
@@ -540,7 +544,7 @@ export function registerLoopCommand(program: Command): void {
 
         // Build manifest
         const manifest: RunManifest = {
-          clean,
+          minimal,
           timestamp: new Date().toISOString(),
           slug,
           prompt: promptLabel,

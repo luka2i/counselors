@@ -6,7 +6,7 @@
 
 **Send one question to several AI coding tools in parallel.** Counselors runs the CLIs you already use, saves each answer as Markdown, and records the status of every tool in JSON. Compare the answers yourself or let the tools refine their reviews over several rounds.
 
-[Install](#install) · [Quick start](#quick-start) · [Providers](#providers) · [Local models](#local-models) · [Clean mode](#clean-mode) · [Multi-round reviews](#multi-round-reviews) · [Blind voting](#blind-voting) · [Troubleshooting](#troubleshooting)
+[Install](#install) · [Quick start](#quick-start) · [Providers](#providers) · [Local models](#local-models) · [Minimal mode](#minimal-mode) · [Multi-round reviews](#multi-round-reviews) · [Blind voting](#blind-voting) · [Troubleshooting](#troubleshooting)
 
 ## Why this fork?
 
@@ -208,7 +208,7 @@ The default driver uses each runtime’s native chat command. For repository acc
 
 | Input | What happens |
 | --- | --- |
-| Inline question or piped text with `run` | Counselors wraps the question in a second-opinion request unless you use `--clean` or `--clean-strict`. |
+| Inline question or piped text with `run` | Counselors wraps the question in a second-opinion request unless you use `--minimal` or `--minimal-strict`. |
 | `run -f` | Skips the review template. Useful for translations and tasks with a specific response format. Individual CLIs can still add instructions. |
 | `--context` | Collects the named files first, then adds staged and unstaged Git changes if space remains. Use `.` for the diff alone. |
 | `mkdir` | Prepares an output directory without calling a model. With a prompt it also prepares a prompt file. |
@@ -234,22 +234,22 @@ counselors run "Review the committed changes" -t codex-gpt-6.2-sol --diff branch
 - The prompt and reports show the base, resolved commits and any truncation. JSON includes `branchDiff`. Explicit `--context` files come from disk and take priority within `maxContextKb` (50 KiB by default, capped at 10 MiB). If they leave no room for a branch diff, the command stops before dispatch. A partial branch diff triggers a warning and includes a file summary when it fits. The diff sets what Counselors includes in the prompt. An agent with repository access can still inspect the working directory.
 - `--diff working` is equivalent to `--context .`. A clean working tree never triggers an implicit branch review. Drop `--dry-run` to dispatch.
 
-## Clean mode
+## Minimal mode
 
-**0.9.0 preview.** Use `--clean` for a self-contained question or translation. Counselors starts each attempt in a fresh temporary directory, skips its usual inline review template and asks the CLI to suppress skills and plugins. It warns on stderr about profiles with partial support. **`--clean-strict` stops the whole plan before dispatch** if any required profile has partial support, including a judge or final writer.
+**0.9.0 preview.** Use `--minimal` for a self-contained question or translation. Counselors starts each attempt in a fresh temporary directory, skips its usual inline review template and asks the CLI to suppress skills and plugins. It warns on stderr about profiles with partial support. **`--minimal-strict` stops the whole plan before dispatch** if any required profile has partial support, including a judge or final writer.
 
 Build this checkout with `npm ci` and `npm run build`. These examples use the [review group](#compare-four-answers) and make no model calls.
 
 ```bash
-node dist/cli.js run -g review --clean --dry-run "Translate 'Good morning' into Ukrainian."
-node dist/cli.js run -t claude-default,codex-gpt-6.2-sol --clean-strict --dry-run "Explain the idiom break the ice."
-node dist/cli.js loop -g review --clean --rounds 2 --dry-run "Suggest a book title."
-node dist/cli.js council -g review --clean --chair host "Suggest a book title."
+node dist/cli.js run -g review --minimal --dry-run "Translate 'Good morning' into Ukrainian."
+node dist/cli.js run -t claude-default,codex-gpt-6.2-sol --minimal-strict --dry-run "Explain the idiom break the ice."
+node dist/cli.js loop -g review --minimal --rounds 2 --dry-run "Suggest a book title."
+node dist/cli.js council -g review --minimal --chair host "Suggest a book title."
 ```
 
-Remove `--dry-run` to launch `run` or `loop`. For `council`, check the printed plan before adding `--max-calls`. The flags apply to answers, retries, votes and final reviews. When using `--from`, only new calls are affected. Check `clean.partial` in `run.json` or `plan.clean.partial` in `council.json`.
+Remove `--dry-run` to launch `run` or `loop`. For `council`, check the printed plan before adding `--max-calls`. The flags apply to answers, retries, votes and final reviews. When using `--from`, only new calls are affected. Check `minimal.partial` in `run.json` or `plan.minimal.partial` in `council.json`.
 
-| CLI | Clean mode behavior | Accepted by `--clean-strict` |
+| CLI | Minimal mode behavior | Accepted by `--minimal-strict` |
 | --- | --- | --- |
 | Claude Code | Requests safe mode, disables slash commands, tools and session persistence, and restricts MCP. | Yes |
 | Codex | Ignores user config, disables plugins, bundled skills and host skill discovery, and uses an ephemeral session. Two skill controls are experimental. Check your model and provider if you normally set them in `config.toml`. | Yes |
@@ -258,7 +258,7 @@ Remove `--dry-run` to launch `run` or `loop`. For `council`, check the printed p
 | Antigravity | Disables slash and skill expansion and requests read access to the temporary prompt. Global customization can still load. | No |
 | Gemini CLI, Amp and OpenCode | Restricts extensions, tools or external skills where supported. Workspace trust and global settings can affect discovery. Amp usage probes are skipped. | No |
 
-Bring the necessary text with `-f`, stdin or explicit context. `--context` and `--diff` still send the selected code and changes. Clean loops pass bounded excerpts of previous responses inline and reject `--preset` and `--discovery-tool`. Both modes require read-only dispatch and reject custom commands, legacy Cursor and incompatible profile flags such as plugin paths and session resumes.
+Bring the necessary text with `-f`, stdin or explicit context. `--context` and `--diff` still send the selected code and changes. Loops with `--minimal` pass bounded excerpts of previous responses inline and reject `--preset` and `--discovery-tool`. Both modes require read-only dispatch and reject custom commands, legacy Cursor and incompatible profile flags such as plugin paths and session resumes.
 
 Strict mode checks the adapter and profile flags. It cannot inspect the provider’s final prompt or enforce a token limit. Use current CLIs and trusted wrappers. Built-in features, managed policy and provider instructions can still apply. Unsupported CLI options can fail a request. Counselors never falls back to a regular launch. Normal output files are saved even after the temporary directories are removed.
 
@@ -278,7 +278,7 @@ counselors loop --preset bughunt "Check sorting and missing tests" --rounds 3 --
 ```
 
 - **Presets.** `bughunt`, `contracts`, `invariants`, `regression`, and `security` default to three rounds. `hotspots` defaults to four. All six request strict read-only dispatch by default. You can also pass a YAML file path to `--preset`. Start with the [bughunt definition](assets/presets/bughunt.yml). The fields `name` and `description` are required, while `defaultRounds` and `defaultReadOnly` are optional.
-- **Preparation.** Since v0.6.1, presets and ordinary inline questions use the first eligible tool for discovery and prompt writing. Use `--discovery-tool` to choose another profile. Without a preset, `-f`, piped input, or `--no-inline-enhancement` skips those steps. Ordinary loops add review guidelines. [Clean mode](#clean-mode) skips both preparation steps and those guidelines.
+- **Preparation.** Since v0.6.1, presets and ordinary inline questions use the first eligible tool for discovery and prompt writing. Use `--discovery-tool` to choose another profile. Without a preset, `-f`, piped input, or `--no-inline-enhancement` skips those steps. Ordinary loops add review guidelines. [Minimal mode](#minimal-mode) skips both preparation steps and those guidelines.
 - **Stopping.** `--duration` is checked between rounds. The first round always starts, and an active round can exceed the duration. Set `--rounds` as well if you want a count limit. By default, the loop stops early when total words fall below 30% of the previous round. Set `--convergence-threshold 0` to disable this check.
 
 ### Retries and round delays
@@ -430,7 +430,7 @@ counselors groups --help
 | --- | --- |
 | Find installed CLIs and inspect settings | `tools discover`, `ls -v`, `config`, `doctor`, `doctor --group review` |
 | Choose models and manage profiles | `tools models`, `tools add`, `tools add-local`, `tools rename`, `tools remove` |
-| Reduce skill and plugin context | `run`, `loop` or `council` with `--clean` or `--clean-strict` (0.9.0 preview) |
+| Reduce skill and plugin context | `run`, `loop` or `council` with `--minimal` or `--minimal-strict` (0.9.0 preview) |
 | Send a short test prompt | `tools test` followed by space-separated profile IDs |
 | Manage groups | `groups add`, `groups list`, `groups remove` |
 

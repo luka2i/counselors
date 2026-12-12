@@ -1,24 +1,24 @@
 import { basename } from 'node:path';
 import type { Command } from 'commander';
 import { isBuiltInTool, resolveAdapter } from '../adapters/index.js';
-import type { CleanPlan, Config, ToolConfig } from '../types.js';
+import type { Config, MinimalPlan, ToolConfig } from '../types.js';
 import { warn } from '../ui/logger.js';
 import { localFlags } from './model-catalog.js';
 
-export interface CleanOptions {
-  clean?: boolean;
-  cleanStrict?: boolean;
+export interface MinimalOptions {
+  minimal?: boolean;
+  minimalStrict?: boolean;
 }
 
-export function cleanFlags(cmd: Command) {
+export function minimalFlags(cmd: Command) {
   return cmd
     .option(
-      '--clean',
+      '--minimal',
       'Use an isolated text prompt and suppress skills and plugins where supported',
     )
     .option(
-      '--clean-strict',
-      'Require clean-mode controls for every selected CLI before dispatch',
+      '--minimal-strict',
+      'Apply --minimal and stop before dispatch if any profile has partial support',
     );
 }
 
@@ -55,7 +55,7 @@ function nativeChat(tool: ToolConfig) {
 }
 
 // User-defined plugin paths, session resumes or config overrides must
-// never re-enable customizations behind a clean plan.
+// never re-enable customizations behind a minimal plan.
 function validateFlags(id: string, adapter: string, flags: string[]) {
   const allowed: Record<string, string[]> = {
     claude: ['--model', '--effort'],
@@ -95,30 +95,30 @@ function validateFlags(id: string, adapter: string, flags: string[]) {
       !/^[\w][\w./:@+-]*(?:\[\w+=[\w.-]+(?:,\w+=[\w.-]+)*\])?$/.test(value)
     )
       throw new Error(
-        `Clean mode cannot use the extra flags for "${id}". Use a profile with only model and effort settings.`,
+        `Minimal mode cannot use the extra flags for "${id}". Use a profile with only model and effort settings.`,
       );
   }
 }
 
-export function prepareClean(
+export function prepareMinimal(
   config: Config,
   ids: (string | undefined)[],
-  opts: CleanOptions,
-): CleanPlan | undefined {
-  if (!opts.clean && !opts.cleanStrict) return;
+  opts: MinimalOptions,
+): MinimalPlan | undefined {
+  if (!opts.minimal && !opts.minimalStrict) return;
   const partial: string[] = [];
   const notices: string[] = [];
   for (const id of new Set(ids)) {
     if (id === undefined) continue;
     if (!Object.hasOwn(config.tools, id))
-      throw new Error(`Unknown clean profile "${id}".`);
+      throw new Error(`Unknown profile for --minimal "${id}".`);
     const tool = config.tools[id];
     const adapter = resolveAdapter(id, tool);
     const name = tool.adapter ?? id;
     if (!isBuiltInTool(name) || !Object.hasOwn(limitations, name)) {
       if (nativeChat(tool)) continue;
       throw new Error(
-        `Clean mode does not support custom or legacy profile "${id}".`,
+        `Minimal mode does not support custom or legacy profile "${id}".`,
       );
     }
     validateFlags(id, name, tool.extraFlags ?? []);
@@ -128,10 +128,11 @@ export function prepareClean(
       notices.push(`${id}: ${limitations[name]}`);
     }
   }
-  if (opts.cleanStrict && partial.length)
+  if (opts.minimalStrict && partial.length)
     throw new Error(
-      `--clean-strict stopped before dispatch. ${notices.join(' ')}`,
+      `--minimal-strict stopped before dispatch. ${notices.join(' ')}`,
     );
-  for (const notice of notices) warn(`Partial clean mode for ${notice}`);
-  return { strict: Boolean(opts.cleanStrict), partial };
+  for (const notice of notices)
+    warn(`Partial support for --minimal on ${notice}`);
+  return { strict: Boolean(opts.minimalStrict), partial };
 }

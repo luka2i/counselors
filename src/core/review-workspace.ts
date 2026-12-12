@@ -9,7 +9,7 @@ function prepareReviewFiles(
   cwd: string,
   adapterId: string,
   promptContent: string,
-  clean = false,
+  minimal = false,
 ) {
   const promptFilePath = join(cwd, 'prompt.md');
   writeFileSync(promptFilePath, promptContent, {
@@ -20,7 +20,7 @@ function prepareReviewFiles(
     writeFileSync(
       join(cwd, 'comparison.json'),
       JSON.stringify({
-        ...(clean && {
+        ...(minimal && {
           'amp.skills.disableClaudeCodeSkills': true,
           'amp.skills.disableGlobalAgentsSkills': true,
         }),
@@ -33,7 +33,7 @@ function prepareReviewFiles(
       { flag: 'wx', mode: 0o600 },
     );
   } else if (adapterId === 'gemini') {
-    if (clean) {
+    if (minimal) {
       const folder = join(cwd, '.gemini');
       mkdirSync(folder, { mode: 0o700 });
       writeFileSync(
@@ -66,7 +66,7 @@ export async function withReviewWorkspace<T>(
       cwd,
       adapterId,
       req.prompt,
-      req.clean,
+      req.minimal,
     );
     return await run({ ...req, cwd, promptFilePath });
   } finally {

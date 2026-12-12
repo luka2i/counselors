@@ -33,7 +33,7 @@ export type DispatchOptions = DispatchSettings &
     | { synthesis?: false; cwd: string; promptFilePath: string }
   );
 interface DispatchSettings {
-  clean?: boolean;
+  minimal?: boolean;
   council?: boolean;
   retry?: RetryPolicy;
   deadlineMs?: number;
@@ -76,9 +76,9 @@ export async function dispatch(
       const req: Omit<RunRequest, 'cwd' | 'promptFilePath'> = {
         ...(options.council ? { council: true } : {}),
         ...(options.synthesis ? { synthesis: true } : {}),
-        ...(options.clean ? { clean: true } : {}),
+        ...(options.minimal ? { minimal: true } : {}),
         prompt:
-          options.clean || toolConfig.inlinePriorOutputs
+          options.minimal || toolConfig.inlinePriorOutputs
             ? (options.textOnlyPrompt ?? promptContent)
             : promptContent,
         toolId: id,
@@ -89,8 +89,8 @@ export async function dispatch(
         extraFlags: toolConfig.extraFlags,
       };
 
-      // Skip separate 'amp usage' processes in clean mode. They would run with normal settings.
-      const isAmp = !options.clean && (toolConfig.adapter ?? id) === 'amp';
+      // Skip separate 'amp usage' processes in minimal mode. They would run with normal settings.
+      const isAmp = !options.minimal && (toolConfig.adapter ?? id) === 'amp';
       const comparisonDeadline = options.synthesis
         ? Math.min(options.deadlineMs ?? Infinity, Date.now() + toolTimeoutMs)
         : Infinity;
@@ -132,9 +132,9 @@ export async function dispatch(
           options.synthesis ? comparisonDeadline : options.deadlineMs,
         );
 
-      // Normal comparisons share one workspace across retries. Clean attempts
+      // Normal comparisons share one workspace across retries. Attempts in minimal mode
       // must never inherit files created by a previous CLI process.
-      const result = options.clean
+      const result = options.minimal
         ? await runAttempts('fresh')
         : options.synthesis
           ? await withReviewWorkspace(req, adapter.id, runAttempts)
