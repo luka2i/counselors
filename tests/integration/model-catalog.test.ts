@@ -7,6 +7,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -133,10 +134,24 @@ describe.skipIf(process.platform === 'win32')('catalog refresh', () => {
       JSON.stringify({
         account: 'private',
         catalog: {
-          config: { models: [{ id: 'claude-new', instructions: 'private' }] },
+          config: {
+            models: [
+              {
+                id: 'claude-new',
+                slug: 'ignored',
+                visibility: 'public',
+                instructions: 'private',
+              },
+            ],
+          },
         },
       }),
     );
+    utimesSync(join(dir, 'catalog.json'), 10, 10);
+    writeFileSync(join(dir, 'broken.json'), '{');
+    writeFileSync(join(dir, 'metadata.json'), '{}');
+    writeFileSync(join(dir, 'account.badges.json'), '["badge"]');
+    writeFileSync(join(dir, 'published-floor.json'), '["floor"]');
     const bundle = join(home, 'package', 'bundle');
     mkdirSync(bundle, { recursive: true });
     writeFileSync(
@@ -157,13 +172,14 @@ describe.skipIf(process.platform === 'win32')('catalog refresh', () => {
     expect(Object.keys(result)).toHaveLength(9);
     for (const details of Object.values(result))
       expect(details).toMatchObject({ status: 'updated' });
-    expect(result.gemini.models).toEqual([
-      {
-        id: 'gemini-next',
-        name: 'gemini-next',
-        extraFlags: ['-m', 'gemini-next'],
-      },
-    ]);
+    expect(result.gemini.models).toContainEqual({
+      id: 'gemini-next',
+      name: 'gemini-next',
+      extraFlags: ['-m', 'gemini-next'],
+    });
+    const ids = result.gemini.models.map((m: { id: string }) => m.id);
+    expect(ids).toContain('gemini-3.8-flash');
+    expect(ids).not.toContain('gemini-image');
     expect(existsSync(join(home, 'executed'))).toBe(false);
     expect(result.claude.models.map((m: { id: string }) => m.id)).toEqual([
       'default',
@@ -190,8 +206,21 @@ describe.skipIf(process.platform === 'win32')('catalog refresh', () => {
     install('lms', `console.log(fs.readFileSync('items','utf8'))`);
     writeFileSync(join(home, 'items'), '[{"modelKey":"first"}]');
     expect(models('lmstudio').lmstudio[0].id).toBe('first');
+    writeFileSync(join(home, 'items'), '[{"unrelated":"data"}]');
+    expect(models('lmstudio', '--details').lmstudio).toMatchObject({
+      status: 'stale',
+      models: [{ id: 'first' }],
+    });
     writeFileSync(join(home, 'items'), 'bad data');
     expect(models('lmstudio', '--details').lmstudio.status).toBe('stale');
+    writeFileSync(
+      join(home, 'items'),
+      '[{"type":"embedding","modelKey":"embed"}]',
+    );
+    expect(models('lmstudio', '--details').lmstudio).toMatchObject({
+      status: 'updated',
+      models: [],
+    });
     writeFileSync(join(home, 'items'), '[]');
     expect(models('lmstudio', '--details').lmstudio).toMatchObject({
       status: 'updated',
@@ -208,11 +237,63 @@ describe.skipIf(process.platform === 'win32')('catalog refresh', () => {
       'local',
     );
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'latest'), '{}');
+    writeFileSync(
+      join(dir, 'latest'),
+      JSON.stringify({
+        layers: [
+          { mediaType: 'application/vnd.ollama.image.model', size: 1024 },
+        ],
+      }),
+    );
+    const external = join(dir, '..', '..', '..', 'hf.co', 'org', 'chat');
+    mkdirSync(external, { recursive: true });
+    writeFileSync(join(external, 'Q4'), readFileSync(join(dir, 'latest')));
+    writeFileSync(join(dir, 'broken'), '{}');
+    writeFileSync(
+      join(dir, 'cloud'),
+      JSON.stringify({ config: {}, layers: [] }),
+    );
     expect(models('ollama', '--details').ollama).toMatchObject({
       source: 'Ollama manifests',
-      models: [{ id: 'local:latest' }],
+      models: expect.arrayContaining([
+        expect.objectContaining({ id: 'local:latest' }),
+        expect.objectContaining({ id: 'hf.co/org/chat:Q4' }),
+      ]),
     });
+  });
+  it('can dispatch versioned OpenCode IDs alongside long model IDs', () => {
+    const versioned = 'vendor/model@v2';
+    const long = `vendor/${'a'.repeat(249)}`;
+    install('opencode', `console.log('${versioned}\\n${long}')`);
+    const catalog = models('opencode', '--details').opencode;
+    expect(catalog.status).toBe('updated');
+    expect(catalog.models.map((m: { id: string }) => m.id)).toEqual([
+      'default',
+      versioned,
+      long,
+    ]);
+    expect(models('opencode', '--offline').opencode).toEqual(catalog.models);
+    writeFileSync(
+      config,
+      JSON.stringify({
+        version: 1,
+        tools: {
+          one: {
+            adapter: 'opencode',
+            binary: join(home, 'opencode'),
+            extraFlags: catalog.models[1].extraFlags,
+            readOnly: { level: 'bestEffort' },
+          },
+        },
+      }),
+    );
+    const result = spawnSync(
+      process.execPath,
+      [cli, 'run', 'inspect', '-t', 'one', '--dry-run'],
+      options(),
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(versioned);
   });
   it('does not probe catalogs when running a saved profile or looping', () => {
     install(

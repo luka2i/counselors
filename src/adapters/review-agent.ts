@@ -26,7 +26,7 @@ export abstract class ReviewAgent extends BaseAdapter {
       if (
         !this.allowedFlags.includes(flags[i]) ||
         !value ||
-        !/^\w[\w./:+-]*(?:\[\w+=[\w.-]+(?:,\w+=[\w.-]+)*\])?$/.test(value)
+        !/^\w[\w./:@+-]*(?:\[\w+=[\w.-]+(?:,\w+=[\w.-]+)*\])?$/.test(value)
       ) {
         throw new Error(
           `${this.displayName} only accepts ${this.allowedFlags.join(', ')} and their values during a restricted run.`,

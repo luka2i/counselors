@@ -8,7 +8,8 @@ import {
   localFlags,
   localProviders,
 } from '../../core/model-catalog.js';
-import { modelId } from '../../core/model-sources.js';
+import { modelId, readModels } from '../../core/model-sources.js';
+import { cloudTag, localOllamaHost } from '../../core/ollama.js';
 import { success } from '../../ui/logger.js';
 
 export function registerLocalProfileCommand(program: Command): void {
@@ -43,6 +44,9 @@ export function registerLocalProfileCommand(program: Command): void {
         ) {
           throw new Error('Invalid profile name.');
         }
+        const ollamaHost =
+          provider === 'ollama' ? localOllamaHost() : undefined;
+        const explicit = model !== undefined;
         if (model === undefined) {
           if (!process.stdin.isTTY)
             throw new Error(
@@ -74,6 +78,21 @@ export function registerLocalProfileCommand(program: Command): void {
         const binary = findBinary(command);
         if (!binary)
           throw new Error(`Install ${command} to use this local profile.`);
+        if (provider === 'ollama' && explicit) {
+          const source = await readModels(
+            'ollama',
+            native ? binary : findBinary('ollama'),
+          ).catch(() => undefined);
+          if (
+            cloudTag(model) ||
+            source?.remoteIds?.some(
+              (id) => id === model || id === `${model}:latest`,
+            )
+          )
+            throw new Error(
+              'Ollama cloud models cannot be added as local profiles.',
+            );
+        }
         const config = loadConfig();
         if (Object.hasOwn(config.tools, id)) {
           throw new Error(
@@ -83,6 +102,7 @@ export function registerLocalProfileCommand(program: Command): void {
         saveConfig(
           addToolToConfig(config, id, {
             binary,
+            ...(ollamaHost ? { ollamaHost } : {}),
             ...(native
               ? {
                   adapter: 'custom',

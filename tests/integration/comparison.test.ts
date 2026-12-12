@@ -105,6 +105,72 @@ describe('an optional final comparison', () => {
     );
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'loads the temporary comparison policies for Amp and Gemini',
+    () => {
+      const file = join(cwd, 'counselors', 'config.json');
+      const config = JSON.parse(readFileSync(file, 'utf8'));
+      for (const id of ['amp', 'gemini']) {
+        const binary = join(cwd, id);
+        const flag = id === 'amp' ? '--settings-file' : '--policy';
+        writeFileSync(
+          binary,
+          `#!${process.execPath}
+        if (process.argv[2]==='usage') process.exit(0);
+        const path = process.argv[process.argv.indexOf('${flag}')+1];
+        process.stdin.resume();
+        console.log(require('node:fs').readFileSync(path,'utf8'));
+      `,
+          { mode: 0o700 },
+        );
+        config.tools.judge = {
+          adapter: id,
+          binary,
+          readOnly: { level: 'bestEffort' },
+        };
+        writeFileSync(file, JSON.stringify(config));
+        const result = spawnSync(
+          process.execPath,
+          [cli, 'run', '-t', 'one,two', '-f', 'request.md', ...flags, '--json'],
+          {
+            cwd,
+            encoding: 'utf8',
+            env: { HOME: cwd, PATH: cwd, XDG_CONFIG_HOME: cwd },
+          },
+        );
+        expect(result.status, result.stderr).toBe(0);
+        const { synthesis } = JSON.parse(result.stdout);
+        expect(synthesis.status).toBe('success');
+        const output = readFileSync(synthesis.report.outputFile, 'utf8');
+        if (id === 'gemini')
+          expect(output).toContain('toolName = "*"\ndecision = "deny"');
+        else expect(JSON.parse(output)['amp.tools.disable']).toEqual(['*']);
+      }
+    },
+  );
+  it('reuses a fresh mkdir prompt exactly once during comparisons', () => {
+    const invoke = (...args: string[]) => {
+      const result = spawnSync(process.execPath, [cli, ...args, '--json'], {
+        cwd,
+        encoding: 'utf8',
+        env: { ...process.env, XDG_CONFIG_HOME: cwd },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return JSON.parse(result.stdout);
+    };
+    const { promptFilePath } = invoke('mkdir', 'Reused prompt');
+    const review = () =>
+      invoke('run', '-t', 'one,two', '-f', promptFilePath, ...flags);
+    const first = review();
+    expect(dirname(first.tools[0].outputFile)).toBe(dirname(promptFilePath));
+    expect(first.synthesis.status).toBe('success');
+    writeFileSync(first.synthesis.report.outputFile, 'prior result');
+    const second = review();
+    expect(second.synthesis.status).toBe('success');
+    expect(readFileSync(first.synthesis.report.outputFile, 'utf8')).toBe(
+      'prior result',
+    );
+  });
   it('isolates the reviewer and only compares the last loop round', () => {
     configure(
       profile(
@@ -204,6 +270,63 @@ describe('an optional final comparison', () => {
     });
     expect(r.tools.map((t: { attempts: number }) => t.attempts)).toEqual([
       1, 1,
+    ]);
+  });
+  it('uses spare bytes for a late large response', () => {
+    const file = join(cwd, 'counselors', 'config.json');
+    const config = JSON.parse(readFileSync(file, 'utf8'));
+    config.tools.two = profile(
+      "setTimeout(()=>console.log('a'.repeat(3000)),120)",
+    );
+    writeFileSync(file, JSON.stringify(config));
+    const result = run('run', '-t', 'one,two', ...flags);
+    expect(result.synthesis.truncated).toEqual([]);
+    expect(readFileSync(result.synthesis.report.outputFile, 'utf8')).toContain(
+      'a'.repeat(3000),
+    );
+  });
+  it('divides a small budget only among successes and keeps reviewer protections when edits are enabled', () => {
+    configure(undefined, 1);
+    const configFile = join(cwd, 'counselors', 'config.json');
+    const cfg = JSON.parse(readFileSync(configFile, 'utf8'));
+    cfg.tools.two = profile("console.log('No')");
+    writeFileSync(configFile, JSON.stringify(cfg));
+    const ids = ['one', 'two', ...Array(14).fill('failed')].join(',');
+    const r = run('run', '--read-only', 'off', '-t', ids, ...flags);
+    expect(r.readOnlyPolicy).toBe('none');
+    expect(r.synthesis).toMatchObject({
+      sources: ['one', 'two'],
+      status: 'success',
+      readOnlyPolicy: 'bestEffort',
+    });
+    expect(
+      readFileSync(r.synthesis.report.outputFile).length,
+    ).toBeLessThanOrEqual(1024);
+  }, 12000);
+  it('compares a complete round when the next wait cannot fit under --duration', () => {
+    const r = run(
+      'loop',
+      '-t',
+      'one,two',
+      '--duration',
+      '10s',
+      '--round-delay',
+      '15s',
+      ...flags,
+    );
+    expect(r.totalRounds).toBe(1);
+    expect(r.synthesis).toMatchObject({ round: 1, status: 'success' });
+  });
+  it('keeps timeout results separate from successful reviews', () => {
+    configure({
+      ...profile("setTimeout(()=>console.log('too late'), 9000)"),
+      timeout: 0.2,
+    } as ReturnType<typeof profile>);
+    const r = run('run', '-t', 'one,two', ...flags);
+    expect(r.synthesis.status).toBe('timeout');
+    expect(r.tools.map((t: { status: string }) => t.status)).toEqual([
+      'success',
+      'success',
     ]);
   });
 });

@@ -14,6 +14,7 @@ import {
   readCatalogFile,
   readModels,
 } from './model-sources.js';
+import { localOllamaHost } from './ollama.js';
 
 type Preset = ToolAdapter['models'][number];
 type Provider = Pick<ToolAdapter, 'id' | 'models' | 'commands'>;
@@ -66,6 +67,8 @@ function choices(adapter: Provider, items: Entry[]): Preset[] {
   );
   for (const m of keep) visible.delete(m.id);
   for (const model of models) {
+    // Named constants in a CLI bundle are partial hints, not a list of entitlements.
+    if (id === 'gemini' && !visible.has(model.id)) visible.set(model.id, model);
     const found = visible.get(model.id);
     if (found && model.recommended) found.recommended = true;
   }
@@ -75,6 +78,7 @@ function choices(adapter: Provider, items: Entry[]): Preset[] {
 const schema = z.object({
   version: z.literal(1),
   provider: z.string(),
+  ollamaHost: z.string().optional(),
   checkedAt: z.number().int().positive(),
   source: z.enum([
     'CLI',
@@ -92,6 +96,8 @@ function readCache(file: string, provider: string) {
     const data = schema.parse(JSON.parse(readCatalogFile(file)));
     if (
       data.provider === provider &&
+      (provider !== 'ollama' ||
+        data.ollamaHost === (localOllamaHost() ?? 'default')) &&
       data.checkedAt <= Date.now() &&
       (data.entries.length || localProviders.some((p) => p.id === provider))
     )
@@ -132,7 +138,15 @@ export async function loadCatalog(
       const result = await readModels(provider, binary);
       if (!local && !result.entries.length) throw new Error('No models');
       const checkedAt = Date.now();
-      const data = schema.parse({ ...result, version: 1, checkedAt, provider });
+      const data = schema.parse({
+        ...result,
+        version: 1,
+        checkedAt,
+        provider,
+        ...(provider === 'ollama'
+          ? { ollamaHost: localOllamaHost() ?? 'default' }
+          : {}),
+      });
       try {
         mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
         safeWriteFile(file, JSON.stringify(data), { mode: 0o600 });

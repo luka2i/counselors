@@ -9,13 +9,16 @@ import {
   realpathSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import stripAnsi from 'strip-ansi';
 import { z } from 'zod';
+import { cloudTag, localOllamaHost } from './ollama.js';
+import { killProcessGroup } from './process-group.js';
 
 const MAX_BYTES = 4 * 1024 * 1024;
 export const MAX_MODELS = 4096;
+// An ID may also serve as its own label. Keep both bounds in sync.
 export const modelId = z
   .string()
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,255}$/);
@@ -24,31 +27,49 @@ export const entry = z.object({
   name: z
     .string()
     .min(1)
-    .max(160)
+    .max(256)
     .regex(/^[^\p{Cc}\p{Cf}]+$/u),
 });
 export type Entry = z.infer<typeof entry>;
-export type Source = { source: string; entries: Entry[] };
+export type Source = { source: string; entries: Entry[]; remoteIds?: string[] };
 
 // Catalogs may contain account metadata, model instructions or terminal escapes.
 // Only retain bounded, displayable names and exact IDs. Never accept flags.
-function rows(items: unknown[]): Entry[] {
+function rows(items: unknown[], provider?: string): Entry[] {
   const models = new Map<string, Entry>();
   for (const item of items.slice(0, MAX_MODELS)) {
     const value = typeof item === 'string' ? { id: item } : item;
     if (!value || typeof value !== 'object') continue;
     const row = value as Record<string, unknown>;
-    if (row.visibility !== undefined && row.visibility !== 'list') continue;
+    if (
+      provider === 'codex' &&
+      row.visibility !== undefined &&
+      row.visibility !== 'list'
+    )
+      continue;
     if (
       row.hidden === true ||
       row.disabled === true ||
       row.type === 'embedding'
     )
       continue;
-    const id = row.slug ?? row.modelKey ?? row.id ?? row.modelId ?? row.model;
+    const primary =
+      provider === 'codex'
+        ? row.slug
+        : provider === 'lmstudio'
+          ? row.modelKey
+          : row.id;
+    const id = [
+      primary,
+      row.id,
+      row.modelId,
+      row.model,
+      row.slug,
+      row.modelKey,
+    ].find((key) => typeof key === 'string' && key.trim());
     if (
-      !modelId.safeParse(id).success ||
       typeof id !== 'string' ||
+      !modelId.safeParse(id).success ||
       id === 'default'
     )
       continue;
@@ -60,14 +81,26 @@ function rows(items: unknown[]): Entry[] {
   return [...models.values()];
 }
 
-export function parseRows(provider: string, text: string): Entry[] {
+export function parseRows(
+  provider: string,
+  text: string,
+  remoteIds: string[] = [],
+): Entry[] {
   if (['codex', 'amp', 'lmstudio', 'claude'].includes(provider)) {
     const value = JSON.parse(text);
     const items = Array.isArray(value)
       ? value
       : (value?.models ?? value?.catalog?.config?.models);
     if (!Array.isArray(items)) throw new Error('Invalid model list');
-    return rows(items);
+    const entries = rows(items, provider);
+    if (
+      provider === 'lmstudio' &&
+      !entries.length &&
+      !items.every((row) => row?.type === 'embedding')
+    ) {
+      throw new Error('Invalid LM Studio catalog');
+    }
+    return entries;
   }
   const lines = stripAnsi(text).split(/\r?\n/);
   const items = [];
@@ -88,13 +121,17 @@ export function parseRows(provider: string, text: string): Entry[] {
           items.push(line.trim());
         break;
       case 'ollama': {
-        const [id, digest] = line.trim().split(/\s+/);
-        if (/^[a-f0-9]{12,64}$/i.test(digest ?? '')) items.push(id);
+        const [id, digest, size] = line.trim().split(/\s+/);
+        if (!/^[a-f0-9]{12,64}$/i.test(digest ?? '')) break;
+        // Ollama renders a dash instead of a size for remote models,
+        // including aliases without the conventional cloud tag.
+        if (size === '-' || cloudTag(id)) remoteIds.push(id);
+        else if (size && /^\d/.test(size)) items.push(id);
         break;
       }
     }
   }
-  return rows(items);
+  return rows(items, provider);
 }
 
 export function readCatalogFile(path: string, limit = MAX_BYTES): string {
@@ -110,10 +147,13 @@ export function readCatalogFile(path: string, limit = MAX_BYTES): string {
     if (!stat.isFile() || stat.size > limit)
       throw new Error('Invalid file size');
     const buffer = Buffer.alloc(stat.size);
-    if (
-      readSync(fd, buffer, 0, stat.size, 0) !== stat.size ||
-      fstatSync(fd).size !== stat.size
-    )
+    let offset = 0;
+    while (offset < stat.size) {
+      const count = readSync(fd, buffer, offset, stat.size - offset, offset);
+      if (!count) throw new Error('Incomplete catalog');
+      offset += count;
+    }
+    if (fstatSync(fd).size !== stat.size)
       throw new Error('Catalog changed during read');
     return buffer.toString('utf8');
   } finally {
@@ -127,21 +167,44 @@ function claudeModels(): Source {
     'cache',
     'model-catalog',
   );
-  const mostRecent = readdirSync(dir, { withFileTypes: true })
-    .filter((f) => f.isFile() && f.name.endsWith('.json'))
-    .map((f) => join(dir, f.name))
-    .sort((a, b) => lstatSync(b).mtimeMs - lstatSync(a).mtimeMs)[0];
-  if (!mostRecent) throw new Error('Catalog absent');
-  return {
-    source: 'Claude Code cache',
-    entries: parseRows('claude', readCatalogFile(mostRecent)),
-  };
+  const candidates = readdirSync(dir, { withFileTypes: true }).flatMap(
+    (file) => {
+      if (
+        !file.isFile() ||
+        !file.name.endsWith('.json') ||
+        file.name.endsWith('.badges.json') ||
+        file.name === 'published-floor.json'
+      )
+        return [];
+      const path = join(dir, file.name);
+      try {
+        return [{ path, time: lstatSync(path).mtimeMs }];
+      } catch {
+        return [];
+      }
+    },
+  );
+  for (const { path } of candidates
+    .sort((a, b) => b.time - a.time)
+    .slice(0, 16)) {
+    try {
+      const entries = parseRows('claude', readCatalogFile(path));
+      if (entries.length) return { source: 'Claude Code cache', entries };
+    } catch {
+      // A metadata file or a partial write need not hide the latest usable catalog.
+    }
+  }
+  throw new Error('Catalog absent');
 }
 
 // Gemini CLI has an interactive /model picker. Read named model constants
 // from its installed npm bundle as text, without importing executable code.
 export function geminiModels(binary: string): Source {
-  const dir = dirname(realpathSync(binary));
+  const binDir = dirname(realpathSync(binary));
+  const dir =
+    process.platform === 'win32' && /\.cmd$/i.test(binary)
+      ? join(binDir, 'node_modules', '@google', 'gemini-cli', 'bundle')
+      : binDir;
   const root = dirname(dir);
   if (
     basename(dir) !== 'bundle' ||
@@ -174,30 +237,60 @@ export function geminiModels(binary: string): Source {
 
 function ollamaFiles(): Source {
   if (process.env.OLLAMA_HOST) throw new Error('Remote Ollama host');
-  const dir = join(
+  const manifests = join(
     process.env.OLLAMA_MODELS || join(homedir(), '.ollama', 'models'),
     'manifests',
-    'registry.ollama.ai',
   );
   const ids: string[] = [];
-  owners: for (const owner of readdirSync(dir, { withFileTypes: true })) {
-    if (!owner.isDirectory()) continue;
-    for (const model of readdirSync(join(dir, owner.name), {
-      withFileTypes: true,
-    })) {
-      if (!model.isDirectory()) continue;
-      for (const tag of readdirSync(join(dir, owner.name, model.name), {
+  const remoteIds: string[] = [];
+  registries: for (const registry of readdirSync(manifests, {
+    withFileTypes: true,
+  })) {
+    if (!registry.isDirectory()) continue;
+    const dir = join(manifests, registry.name);
+    const prefix =
+      registry.name === 'registry.ollama.ai' ? '' : `${registry.name}/`;
+    for (const owner of readdirSync(dir, { withFileTypes: true })) {
+      if (!owner.isDirectory()) continue;
+      for (const model of readdirSync(join(dir, owner.name), {
         withFileTypes: true,
       })) {
-        if (tag.isFile())
-          ids.push(
-            `${owner.name === 'library' ? '' : `${owner.name}/`}${model.name}:${tag.name}`,
-          );
-        if (ids.length >= MAX_MODELS) break owners;
+        if (!model.isDirectory()) continue;
+        for (const tag of readdirSync(join(dir, owner.name, model.name), {
+          withFileTypes: true,
+        })) {
+          if (!tag.isFile()) continue;
+          const id = `${prefix}${!prefix && owner.name === 'library' ? '' : `${owner.name}/`}${model.name}:${tag.name}`;
+          try {
+            const raw = readCatalogFile(
+              join(dir, owner.name, model.name, tag.name),
+              256 * 1024,
+            );
+            const manifest = JSON.parse(raw);
+            if (cloudTag(id) || manifest?.remote_model || manifest?.remote_host)
+              remoteIds.push(id);
+            else if (
+              Array.isArray(manifest?.layers) &&
+              manifest.layers.some(
+                (layer: { mediaType?: string; size?: number }) =>
+                  layer?.mediaType === 'application/vnd.ollama.image.model' &&
+                  (layer.size ?? 0) > 0,
+              )
+            )
+              ids.push(id);
+            else if (manifest?.config && Array.isArray(manifest?.layers))
+              remoteIds.push(id);
+          } catch {
+            /* Ignore unreadable or partial manifests. */
+          }
+          if (ids.length + remoteIds.length >= MAX_MODELS) break registries;
+        }
       }
     }
   }
-  return { source: 'Ollama manifests', entries: rows(ids) };
+  if (!ids.length && !remoteIds.length)
+    throw new Error('No usable Ollama manifests');
+  return { source: 'Ollama manifests', entries: rows(ids), remoteIds };
 }
 
 const commands: Record<string, string[]> = {
@@ -226,15 +319,26 @@ function listModels(provider: string, binary: string): Promise<string> {
       /^(PATH|PATHEXT|HOME|USER|LANG|USERPROFILE|SystemRoot|WINDIR|ComSpec|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA|XDG_(CONFIG|DATA|CACHE|STATE)_HOME|HTTPS?_PROXY|NO_PROXY)$/i.test(
         key,
       ) ||
-      providerEnv[provider]?.includes(key)
+      providerEnv[provider]?.includes(
+        process.platform === 'win32' ? key.toUpperCase() : key,
+      )
     )
       env[key] = value;
+  }
+  // Stage-two discovery may find a launcher and its runtime outside PATH.
+  if (isAbsolute(binary)) {
+    const key =
+      Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
+    const dir = dirname(binary);
+    if (!env[key]?.split(delimiter).includes(dir))
+      env[key] = env[key] ? `${env[key]}${delimiter}${dir}` : dir;
   }
   return new Promise((resolve, reject) => {
     const child = crossSpawn(binary, commands[provider], {
       env,
       cwd: homedir(),
       windowsHide: true,
+      detached: process.platform !== 'win32',
       shell: false,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
@@ -242,7 +346,7 @@ function listModels(provider: string, binary: string): Promise<string> {
     let bytes = 0;
     const stop = () => {
       clearTimeout(timer);
-      child.kill('SIGKILL');
+      killProcessGroup(child, 'SIGKILL');
       child.stdout?.destroy();
       reject(new Error('Catalog probe exceeded its limits'));
     };
@@ -268,23 +372,26 @@ export async function readModels(
   provider: string,
   binary: string | null,
 ): Promise<Source> {
+  if (provider === 'ollama') localOllamaHost();
   if (provider === 'claude') return claudeModels();
   if (provider === 'gemini' && binary) return geminiModels(binary);
   try {
     if (!binary || !Object.hasOwn(commands, provider))
       throw new Error('CLI unavailable');
     const stdout = await listModels(provider, binary);
-    const entries = parseRows(provider, stdout);
+    const remoteIds: string[] = [];
+    const entries = parseRows(provider, stdout, remoteIds);
     if (
       entries.length === 0 &&
+      remoteIds.length === 0 &&
       !(
         provider === 'ollama' &&
         /^NAME[ \t]+ID[ \t]+SIZE[ \t]+MODIFIED$/.test(stdout.trim())
       ) &&
-      !(provider === 'lmstudio' && /^\s*\[\s*\]\s*$/.test(stdout))
+      provider !== 'lmstudio'
     )
       throw new Error('No model rows');
-    return { source: 'CLI', entries };
+    return { source: 'CLI', entries, remoteIds };
   } catch {
     if (provider === 'codex') {
       const path = join(

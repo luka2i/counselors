@@ -29,11 +29,34 @@ it('disables extra tools where supported during comparison', () => {
   const codex = getAdapter('codex').buildInvocation(req);
   expect(codex.args).toContain('web_search=disabled');
   expect(codex.stdin).toBe(req.prompt);
+  expect(codex.args).toContain('shell_tool');
+  expect(codex.args).toContain('unified_exec');
+  const agy = getAdapter('antigravity').buildInvocation(req);
+  expect(
+    JSON.parse(agy.args[agy.args.indexOf('--settings') + 1]).permissions.allow,
+  ).toEqual(['read_file(/temp/prompt.md)']);
+  expect(agy.args).toContain('--disable-slash-commands');
   const claude = getAdapter('claude').buildInvocation(req);
   expect(claude.args[claude.args.indexOf('--tools') + 1]).toBe('');
   expect(claude.stdin).toBe(req.prompt);
   const amp = getAdapter('amp').buildInvocation(req);
   expect(amp.stdin).not.toContain('oracle');
+  const deep = getAdapter('amp').buildInvocation({
+    ...req,
+    extraFlags: ['-m', 'deep'],
+  });
+  for (const invocation of [amp, deep]) {
+    expect(invocation.args.slice(-2)).toEqual([
+      '--settings-file',
+      './comparison.json',
+    ]);
+  }
+  const gemini = getAdapter('gemini').buildInvocation(req);
+  expect(gemini.args).toContain('./comparison.toml');
+  expect(gemini.args).not.toContain('--allowed-tools');
+  const grok = getAdapter('grok').buildInvocation(req);
+  expect(grok.args).toContain('--disable-web-search');
+  expect(grok.args).toContain('--disallowed-tools');
   const opencode = getAdapter('opencode').buildInvocation(req);
   expect(JSON.parse(opencode.env?.OPENCODE_PERMISSION ?? '{}')).toEqual({
     '*': 'deny',

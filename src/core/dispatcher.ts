@@ -16,7 +16,7 @@ import {
 } from './executor.js';
 import { safeWriteFile } from './fs-utils.js';
 import { eligibleToolIds } from './read-only.js';
-import { type RetryPolicy, withRetries } from './timing.js';
+import { type RetryPolicy, shutdown, withRetries } from './timing.js';
 
 export interface ProgressEvent {
   toolId: string;
@@ -86,7 +86,12 @@ export async function dispatch(
 
       // Amp cost tracking: capture usage before
       const isAmp = (toolConfig.adapter ?? id) === 'amp';
-      const usageBefore = isAmp ? await captureAmpUsage() : null;
+      const comparisonDeadline = options.synthesis
+        ? Math.min(options.deadlineMs ?? Infinity, Date.now() + toolTimeoutMs)
+        : Infinity;
+      const usageBefore = isAmp
+        ? await captureAmpUsage(comparisonDeadline)
+        : null;
 
       const result = await withRetries(
         id,
@@ -102,19 +107,20 @@ export async function dispatch(
           // Ordinary rounds may finish past --duration. The optional final
           // comparison must fit into the remaining loop budget.
           const timeout = options.synthesis
-            ? Math.min(remaining, (options.deadlineMs ?? Infinity) - Date.now())
+            ? Math.min(remaining, comparisonDeadline - Date.now())
             : remaining;
-          if (options.synthesis && timeout <= 0)
+          if (options.synthesis && (timeout <= 0 || shutdown.signal.aborted))
             throw new Error('No time left for the comparison.');
           return execute(invocation, timeout, (pid) => {
             onProgress?.({ toolId: id, event: 'started', pid });
           });
         },
-        options.deadlineMs,
+        options.synthesis ? comparisonDeadline : options.deadlineMs,
       );
 
       // Amp cost tracking: capture usage after
-      const usageAfter = isAmp ? await captureAmpUsage() : null;
+      const usageAfter =
+        isAmp && usageBefore ? await captureAmpUsage(comparisonDeadline) : null;
       const cost =
         isAmp && usageBefore && usageAfter
           ? computeAmpCostFromSnapshots(usageBefore, usageAfter)

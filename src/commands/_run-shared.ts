@@ -1,6 +1,7 @@
-import { copyFileSync, readFileSync } from 'node:fs';
+import { copyFileSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { isBuiltInTool, resolveAdapter } from '../adapters/index.js';
+import { RUN_MARKER } from '../constants.js';
 import {
   defaultToolIds,
   loadConfig,
@@ -337,14 +338,24 @@ export function createOutputDir(
 
   // A combined prompt needs its own file, even when the input already
   // lives in a run directory. Never append context to the source file.
-  if (opts.file && !opts.context && !opts.diff && !opts.synthesize) {
+  if (opts.file && !opts.context && !opts.diff) {
     const absFile = resolve(cwd, opts.file);
     const fileDir = dirname(absFile);
     const resolvedBase = resolve(cwd, baseDir);
 
     // If the prompt file already lives inside a subdir of baseDir,
     // reuse that directory instead of creating a duplicate.
-    if (fileDir.startsWith(resolvedBase + sep) && fileDir !== resolvedBase) {
+    if (
+      fileDir.startsWith(resolvedBase + sep) &&
+      fileDir !== resolvedBase &&
+      // A fresh mkdir prompt can be reused. Never overwrite prior reports
+      // or follow an existing synthesis entry on a repeated comparison.
+      (!opts.synthesize ||
+        (basename(absFile) === 'prompt.md' &&
+          readdirSync(fileDir).every(
+            (name) => name === 'prompt.md' || name === RUN_MARKER,
+          )))
+    ) {
       return { outputDir: fileDir, promptFilePath: absFile };
     }
     const outputDir = resolveOutputDir(baseDir, slug);

@@ -471,6 +471,7 @@ export function registerLoopCommand(program: Command): void {
 
       try {
         const loopResult = await runLoop({
+          reserveComparison: !!comparison,
           onReportText: comparison?.capture,
           retry,
           roundDelayMs,

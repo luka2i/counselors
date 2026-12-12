@@ -82,7 +82,9 @@ export class AmpAdapter extends BaseAdapter {
 
     const settingsFile = isDeep ? AMP_DEEP_SETTINGS_FILE : AMP_SETTINGS_FILE;
 
-    if (req.readOnlyPolicy === 'enforced') {
+    if (req.synthesis) {
+      args.push('--settings-file', './comparison.json');
+    } else if (req.readOnlyPolicy === 'enforced') {
       if (!canEnforceReadOnly(req.extraFlags)) {
         throw new Error(
           'Amp cannot enforce read-only mode. Check the profile and run counselors doctor.',
