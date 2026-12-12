@@ -85,6 +85,64 @@ describe('blind council', () => {
     );
   });
 
+  it('returns spare answer bytes to the chair question before clipping it', () => {
+    const ids = ['one', 'two', 'three', 'four'];
+    const ballots = assignments(ids).map(
+      ({ order }) =>
+        parseBallot(
+          JSON.stringify({
+            votes: order.map((_, i) => ({
+              id: 'ABC'[i],
+              scores: [9, 8, 7, 6],
+              why: 'a'.repeat(160),
+            })),
+          }),
+          order,
+          parseWeights(),
+        )!.votes,
+    );
+    const question = 'Q'.repeat(1818);
+    const answers = new Map(ids.map((id) => [id, 'a'.repeat(690)]));
+    const { text, context } = chairPrompt(
+      ids,
+      tally(ids, ballots),
+      question,
+      answers,
+      ballots,
+      8192,
+    );
+    expect(text).toContain(question);
+    expect(context).toMatchObject({
+      questionTruncated: false,
+      truncated: [],
+      feedbackTruncated: [],
+    });
+    expect(context.usedBytes).toBe(Buffer.byteLength(text));
+    expect(context.usedBytes).toBeLessThanOrEqual(8192);
+  });
+
+  it('uses a common question budget across unequal peer ballots with escaped text', () => {
+    const ids = ['one', 'two', 'three', 'four'];
+    const answers = new Map(ids.map((id, i) => [id, 'a'.repeat(2 + i * 86)]));
+    const question = '🐝@"'.repeat(900);
+    const questions = new Set<string>();
+    for (const { order } of assignments(ids)) {
+      const { text, context } = councilPrompt(
+        voteInstructions(parseWeights()),
+        question,
+        order,
+        answers,
+        8192,
+      );
+      const line = text.split('\n').find((s) => s.startsWith('{"source":"Q"'))!;
+      questions.add(line);
+      expect(Buffer.byteLength(line)).toBeGreaterThan(2048);
+      expect(context.usedBytes).toBeLessThanOrEqual(8192);
+      expect(text).not.toMatch(/@|\uFFFD/);
+    }
+    expect(questions.size).toBe(1);
+  });
+
   it('bounds escaped chair feedback without sharing vote IDs or profile names', () => {
     const ids = Array.from({ length: 12 }, (_, i) => `author-${i}`);
     const votes = assignments(ids).map(

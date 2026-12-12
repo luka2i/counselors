@@ -52,12 +52,13 @@ export class GrokAdapter extends ReviewAgent {
         );
     }
     const args = [...flags, '--output-format', 'plain'];
-    if (req.readOnlyPolicy !== 'none') {
+    const isolated = this.isIsolated(req);
+    if (req.readOnlyPolicy !== 'none' || isolated) {
       args.push(
         '--sandbox',
         'read-only',
         '--tools',
-        'Read,Grep,Glob',
+        isolated ? '' : 'Read,Grep,Glob',
         '--deny',
         'Edit',
         '--deny',
@@ -66,13 +67,12 @@ export class GrokAdapter extends ReviewAgent {
     }
     if (req.council || req.minimal) args.push('--no-memory');
     if (req.minimal) args.push('--verbatim');
-    if (this.isIsolated(req)) {
-      args.push(
-        '--disable-web-search',
-        '--no-subagents',
-        '--disallowed-tools',
-        'Read,Grep,Glob',
-      );
+    if (isolated) {
+      // Start with an empty built-in allowlist. Permission rules use a
+      // different namespace from the IDs accepted by --disallowed-tools.
+      args.push('--disable-web-search', '--no-subagents');
+      for (const rule of ['Read', 'Grep', 'Bash', 'MCPTool(*)'])
+        args.push('--deny', rule);
     }
     if (req.promptFilePath) {
       args.push('--prompt-file', req.promptFilePath);

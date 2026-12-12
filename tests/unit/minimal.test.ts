@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getAdapter, getBuiltInToolIds } from '../../src/adapters/index.js';
-import { prepareMinimal } from '../../src/core/minimal.js';
+import { planMinimal } from '../../src/core/minimal.js';
 import { localFlags } from '../../src/core/model-catalog.js';
 import { ConfigSchema, type ToolConfig } from '../../src/types.js';
 
@@ -28,15 +28,15 @@ const plan = { strict: true, partial: [] };
 describe('minimal profile checks', () => {
   it('leaves profiles and flags alone unless requested', () => {
     const cfg = profile('custom', ['--plugin-dir', 'foo']);
-    expect(prepareMinimal(cfg, ['member'], {})).toBeUndefined();
+    expect(planMinimal(cfg, ['member'], {})).toBeUndefined();
     for (const adapter of getBuiltInToolIds()) {
       const cfg = profile(adapter);
       if (['codex', 'claude'].includes(adapter)) {
         expect(
-          prepareMinimal(cfg, ['member', undefined, 'member'], strict),
+          planMinimal(cfg, ['member', undefined, 'member'], strict),
         ).toEqual(plan);
       } else
-        expect(() => prepareMinimal(cfg, ['member'], strict)).toThrow(
+        expect(() => planMinimal(cfg, ['member'], strict)).toThrow(
           /stopped before dispatch|does not support/,
         );
     }
@@ -59,7 +59,7 @@ describe('minimal profile checks', () => {
     'rejects incompatible %s flags %j even in best-effort mode',
     (adapter, flags) => {
       expect(() =>
-        prepareMinimal(profile(adapter, [...flags]), ['member'], {
+        planMinimal(profile(adapter, [...flags]), ['member'], {
           minimal: true,
         }),
       ).toThrow(/Minimal mode/);
@@ -75,11 +75,9 @@ describe('minimal profile checks', () => {
         stdin: true,
         inlinePriorOutputs: true,
       });
-      expect(prepareMinimal(native, ['member'], strict)).toEqual(plan);
+      expect(planMinimal(native, ['member'], strict)).toEqual(plan);
       native.tools.member.readOnly.flags = ['--plugin'];
-      expect(() => prepareMinimal(native, ['member'], strict)).toThrow(
-        /custom/,
-      );
+      expect(() => planMinimal(native, ['member'], strict)).toThrow(/custom/);
       const flags = [
         '--ignore-user-config',
         '--oss',
@@ -89,7 +87,7 @@ describe('minimal profile checks', () => {
         'org/model:1.0',
       ];
       const cfg = profile('codex', flags);
-      expect(prepareMinimal(cfg, ['member'], strict)).toEqual(plan);
+      expect(planMinimal(cfg, ['member'], strict)).toEqual(plan);
       const args = getAdapter('codex').buildInvocation({
         toolId: 'member',
         timeout: 60,

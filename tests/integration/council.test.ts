@@ -231,8 +231,19 @@ describe('council CLI without inference services', () => {
     expect(Buffer.byteLength(prompt)).toBe(h.handoff.context.usedBytes);
   });
 
+  it('lets unanimous voters skip the chair when spare space fits the whole question', () => {
+    const question = 'Q'.repeat(4000);
+    const r = run(question, '--chair', 'host', '--max-calls', '8');
+    expect(r.status).toBe('success');
+    expect(r.consensus).toBe(ids[3]);
+    const votes = calls().filter((c) => c.stage === 'vote');
+    expect(votes).toHaveLength(4);
+    for (const vote of votes) expect(vote.text).toContain(question);
+    expect(r.launchedCalls).toBe(8);
+  });
+
   it('requires full evidence before skipping the chair', () => {
-    const r = run('Q'.repeat(4000), '--chair', 'host', '--max-calls', '8');
+    const r = run('Q'.repeat(9000), '--chair', 'host', '--max-calls', '8');
     expect(r.status).toBe('awaiting-host');
     expect(r.handoff.context.questionTruncated).toBe(true);
     expect(r.consensus).toBeUndefined();

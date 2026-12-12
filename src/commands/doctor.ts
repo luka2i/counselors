@@ -8,6 +8,7 @@ import {
   CONFIG_FILE,
 } from '../constants.js';
 import { hasReadOnlyAmpSettings } from '../core/amp-utils.js';
+import { createMinimalProbe } from '../core/cli-compatibility.js';
 import { loadConfig } from '../core/config.js';
 import {
   findBinary,
@@ -15,6 +16,7 @@ import {
   grokProtocol,
 } from '../core/discovery.js';
 import { createModelCheck } from '../core/doctor-model.js';
+import { minimalLimitation, planMinimal } from '../core/minimal.js';
 import { detectInstallation } from '../core/upgrade.js';
 import type { DoctorCheck } from '../types.js';
 import { info } from '../ui/logger.js';
@@ -28,7 +30,12 @@ export function registerDoctorCommand(program: Command): void {
       '--group <name>',
       'Check only this group and look up its models without sending prompts',
     )
-    .action(async (opts: { group?: string }) => {
+    .option(
+      '--minimal',
+      'Probe minimal-mode CLI flags and Codex features without model prompts',
+    )
+    .action(async (opts: { group?: string; minimal?: boolean }) => {
+      const probe = createMinimalProbe();
       const checks: DoctorCheck[] = [];
 
       // Check config file
@@ -135,6 +142,27 @@ export function registerDoctorCommand(program: Command): void {
             status: 'warn',
             message: 'Could not determine version',
           });
+        }
+
+        if (opts.minimal) {
+          const name = `${id}: minimal`;
+          try {
+            const plan = planMinimal(config, [id], { minimal: true });
+            probe(id, toolConfig);
+            checks.push({
+              name,
+              status: plan?.partial.length ? 'warn' : 'pass',
+              message: plan?.partial.length
+                ? `Partial support. ${minimalLimitation(id, toolConfig)}`
+                : 'CLI controls available for --minimal-strict.',
+            });
+          } catch (e) {
+            checks.push({
+              name,
+              status: 'fail',
+              message: e instanceof Error ? e.message : 'CLI probe failed.',
+            });
+          }
         }
 
         if (scoped && protocol && protocol !== 'legacy-cursor') {

@@ -95,9 +95,9 @@ export class AntigravityAdapter extends BaseAdapter {
           allow: isolated
             ? [`read_file(${req.promptFilePath})`]
             : [READ_ONLY_RULE],
-          ...(restricted
-            ? { deny: ['write_file(*)', 'command(*)', 'unsandboxed(*)'] }
-            : {}),
+          // The unsandboxed rule requires a Business or Enterprise plan.
+          // Deny commands directly and keep the session sandbox enabled.
+          ...(restricted ? { deny: ['write_file(*)', 'command(*)'] } : {}),
         },
       }),
     );

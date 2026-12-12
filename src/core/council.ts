@@ -195,7 +195,7 @@ export function councilPrompt(
   budget: number,
 ) {
   const available = budget - Buffer.byteLength(instructions) - order.length - 1;
-  const q = reportRecord(
+  let q = reportRecord(
     'Q',
     question,
     Math.min(2048, Math.floor(available / 3)),
@@ -214,6 +214,20 @@ export function councilPrompt(
     if (record.truncated) truncated.push(author);
     return record.json;
   });
+  if (q.truncated) {
+    // Reclaim the space left by short answers without shrinking any excerpt.
+    // Reserve the largest possible ballot across the whole panel so every
+    // voter gets the same question even when omitting a different author.
+    const sizes = [...answers.values()].map((body) => {
+      const record = reportRecord('A', body, share);
+      return record ? Buffer.byteLength(record.json) : 0;
+    });
+    const reserved = sizes
+      .sort((a, b) => b - a)
+      .slice(0, order.length)
+      .reduce((sum, bytes) => sum + bytes, 0);
+    q = reportRecord('Q', question, available - reserved) ?? q;
+  }
   const text = [instructions, q.json, ...records].join('\n');
   return {
     text,

@@ -3,6 +3,7 @@ import type { Command } from 'commander';
 import { isBuiltInTool, resolveAdapter } from '../adapters/index.js';
 import type { Config, MinimalPlan, ToolConfig } from '../types.js';
 import { warn } from '../ui/logger.js';
+import { createMinimalProbe } from './cli-compatibility.js';
 import { localFlags } from './model-catalog.js';
 
 export interface MinimalOptions {
@@ -34,6 +35,10 @@ const limitations: Record<string, string | null> = {
     'OpenCode disables external plugins and denies tools but may discover skill metadata.',
   amp: 'Amp can still load native skills and global plugins.',
 };
+
+export function minimalLimitation(id: string, tool: ToolConfig) {
+  return limitations[tool.adapter ?? id];
+}
 
 function nativeChat(tool: ToolConfig) {
   if (!tool.stdin || !tool.inlinePriorOutputs || tool.readOnly.flags?.length)
@@ -100,7 +105,7 @@ function validateFlags(id: string, adapter: string, flags: string[]) {
   }
 }
 
-export function prepareMinimal(
+export function planMinimal(
   config: Config,
   ids: (string | undefined)[],
   opts: MinimalOptions,
@@ -123,16 +128,41 @@ export function prepareMinimal(
     }
     validateFlags(id, name, tool.extraFlags ?? []);
     adapter.validateRestrictedFlags?.(tool.extraFlags ?? []);
-    if (limitations[name]) {
+    const limitation = minimalLimitation(id, tool);
+    if (limitation) {
       partial.push(id);
-      notices.push(`${id}: ${limitations[name]}`);
+      notices.push(`${id}: ${limitation}`);
     }
   }
   if (opts.minimalStrict && partial.length)
     throw new Error(
       `--minimal-strict stopped before dispatch. ${notices.join(' ')}`,
     );
-  for (const notice of notices)
-    warn(`Partial support for --minimal on ${notice}`);
   return { strict: Boolean(opts.minimalStrict), partial };
+}
+
+export function prepareMinimal(
+  config: Config,
+  ids: (string | undefined)[],
+  opts: MinimalOptions,
+) {
+  const plan = planMinimal(config, ids, opts);
+  if (!plan) return;
+  const check = createMinimalProbe();
+  for (const id of new Set(ids)) {
+    if (id === undefined) continue;
+    try {
+      check(id, config.tools[id]);
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : 'CLI probe failed.';
+      throw new Error(
+        `Minimal mode stopped before dispatch for "${id}". ${detail}`,
+      );
+    }
+  }
+  for (const id of plan.partial)
+    warn(
+      `Partial support for --minimal on ${id}: ${minimalLimitation(id, config.tools[id])}`,
+    );
+  return plan;
 }

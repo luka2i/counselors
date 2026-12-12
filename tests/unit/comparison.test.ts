@@ -56,7 +56,14 @@ it('disables extra tools where supported during comparison', () => {
   expect(gemini.args).not.toContain('--allowed-tools');
   const grok = getAdapter('grok').buildInvocation(req);
   expect(grok.args).toContain('--disable-web-search');
-  expect(grok.args).toContain('--disallowed-tools');
+  expect(grok.args).not.toContain('--disallowed-tools');
+  expect(grok.args).toContain('--tools');
+  expect(grok.args[grok.args.indexOf('--tools') + 1]).toBe('');
+  expect(grok.args.join(' ')).toContain('--deny Read --deny Grep');
+  expect(
+    JSON.parse(agy.args[agy.args.indexOf('--settings') + 1]).permissions.deny,
+  ).toEqual(['write_file(*)', 'command(*)']);
+  expect(agy.args).toContain('--sandbox');
   const opencode = getAdapter('opencode').buildInvocation(req);
   expect(JSON.parse(opencode.env?.OPENCODE_PERMISSION ?? '{}')).toEqual({
     '*': 'deny',

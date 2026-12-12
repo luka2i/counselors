@@ -75,6 +75,14 @@ describe('minimal dispatch without inference services', () => {
       `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
+if(args.includes('--help')){
+  console.error('--model -m -p -c --output-format --tools --strict-mcp-config --safe-mode --disable-slash-commands --no-session-persistence --sandbox --skip-git-repo-check --ephemeral --ignore-user-config --enable --disable --deny --no-memory --verbatim --disable-web-search --no-subagents --prompt-file --settings --add-dir --print-timeout -x --settings-file --extensions --policy --allowed-mcp-server-names --pure');
+  process.exit(0);
+}
+if(args.includes('features')){
+  for(let i=0;i<args.length;i++)if(['--enable','--disable'].includes(args[i]))console.log(args[i+1],'stable',args[i]==='--enable');
+  process.exit(0);
+}
 const name = args[args.indexOf('--model')+1];
 const text = fs.readFileSync('prompt.md','utf8');
 const stdin = ['gamma','delta'].includes(name) ? undefined : fs.readFileSync(0,'utf8');
@@ -162,6 +170,65 @@ if(text.startsWith('Judge each')){
       expect(
         command(...args, '-t', 'alpha', '--minimal', 'Question').status,
       ).toBe(1);
+    expect(existsSync(log)).toBe(false);
+  });
+  it('blocks missing CLI flags and incompatible Codex features before the first model call', () => {
+    const binary = join(cwd, 'fixture');
+    const source = readFileSync(binary, 'utf8');
+    writeFileSync(binary, source.replace('--safe-mode', '--safe-mode-old'));
+    const missing = command(
+      'run',
+      '-t',
+      'beta,alpha',
+      '--minimal-strict',
+      'Question',
+    );
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('Missing CLI options: --safe-mode');
+    writeFileSync(
+      binary,
+      source.replace(
+        "console.log(args[i+1],'stable'",
+        "console.log(args[i+1],'removed'",
+      ),
+    );
+    for (const args of [
+      ['run', '-t', 'alpha,gamma', '--synthesize', 'beta', '--minimal'],
+      ['loop', '-t', 'alpha,beta', '--minimal-strict'],
+      [
+        'council',
+        '-t',
+        'alpha,gamma',
+        '--judge',
+        'beta',
+        '--max-calls',
+        '3',
+        '--minimal',
+      ],
+    ]) {
+      const r = command(...args, 'Question');
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('Codex does not support feature');
+    }
+    expect(existsSync(log)).toBe(false);
+  });
+  it('reports unsupported features in doctor without dispatching', () => {
+    const fixture = join(cwd, 'fixture');
+    const source = readFileSync(fixture, 'utf8').replace(
+      'const name = args[',
+      "if(args.includes('--version')){console.log('1.0.0');process.exit(0)}\nconst name = args[",
+    );
+    writeFileSync(fixture, source.replace("args[i]==='--enable'", 'true'));
+    const r = spawnSync(process.execPath, [cli, 'doctor', '--minimal'], {
+      cwd,
+      env: { ...process.env, XDG_CONFIG_HOME: cwd },
+      encoding: 'utf8',
+      timeout: 15000,
+    });
+    expect(r.status).toBe(1);
+    expect(r.stdout + r.stderr).toContain(
+      'did not apply the required "plugins" setting',
+    );
     expect(existsSync(log)).toBe(false);
   });
   it('keeps one invocation per author, isolates each CLI and records partial support', () => {
