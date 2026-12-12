@@ -16,11 +16,13 @@ import { debug } from '../ui/logger.js';
 
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024; // 10MB
 const WINDOWS_TASKKILL_TIMEOUT_MS = 1500;
+const EXIT_DELAY_MS = 2000;
 
 const activeChildren = new Set<ChildProcess>();
 
 /** Kill an entire process group, falling back to just the child. */
 function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32') {
     try {
       if (child.pid) {
@@ -40,15 +42,13 @@ function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals): void {
     } catch {
       // Fall through to direct child kill.
     }
-  }
-
-  try {
-    if (child.pid) {
+  } else if (child.pid) {
+    try {
       process.kill(-child.pid, signal);
       return;
+    } catch {
+      // Fall through to direct child kill.
     }
-  } catch {
-    // Fall through to direct child kill.
   }
 
   try {
@@ -59,13 +59,37 @@ function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals): void {
 }
 
 let sigintExitTimer: ReturnType<typeof setTimeout> | null = null;
+let shuttingDown = false;
 
-process.on('SIGINT', () => {
+function terminateActiveChildren(signal: NodeJS.Signals): void {
   for (const child of activeChildren) {
-    killProcessGroup(child, 'SIGTERM');
+    killProcessGroup(child, signal);
   }
-  // Give children a moment to exit, then force-exit
-  sigintExitTimer = setTimeout(() => process.exit(1), 2000);
+}
+
+function requestShutdown(): void {
+  if (shuttingDown) process.exit(1);
+  shuttingDown = true;
+  process.exitCode = 1;
+  terminateActiveChildren('SIGTERM');
+  // Loop mode can cancel the auto-exit to finish writing its manifests.
+  // Escalate only for children that were active when interrupted.
+  const interrupted = [...activeChildren];
+  const escalation = setTimeout(() => {
+    for (const child of interrupted) {
+      if (activeChildren.has(child)) killProcessGroup(child, 'SIGKILL');
+    }
+  }, KILL_GRACE_PERIOD);
+  escalation.unref();
+  sigintExitTimer = setTimeout(() => process.exit(1), EXIT_DELAY_MS);
+}
+
+process.on('SIGINT', requestShutdown);
+process.on('SIGTERM', requestShutdown);
+process.on('SIGHUP', requestShutdown);
+
+process.on('exit', () => {
+  terminateActiveChildren('SIGKILL');
 });
 
 /** Clear the scheduled auto-exit so the loop can finish writing manifests. */
@@ -167,12 +191,22 @@ export function execute(
   timeoutMs: number,
   onSpawn?: (pid: number | undefined) => void,
 ): Promise<ExecResult> {
+  // A completed child frees a concurrency slot even during shutdown.
+  // Do not start a queued CLI or an Amp usage check after cancellation.
+  if (shuttingDown) {
+    return Promise.resolve({
+      exitCode: 1,
+      stdout: '',
+      stderr: 'Interrupted before launch.',
+      timedOut: false,
+      durationMs: 0,
+    });
+  }
   return new Promise((resolve) => {
     const start = Date.now();
     let stdout = '';
     let stderr = '';
     let timedOut = false;
-    let processExited = false;
     let killTimer: NodeJS.Timeout | undefined;
     let truncated = false;
 
@@ -259,6 +293,10 @@ export function execute(
       }
     });
 
+    // A CLI can exit before it finishes reading a piped prompt.
+    stdinStream.on('error', (err: NodeJS.ErrnoException) => {
+      debug(`Child stdin closed (${err.code ?? 'unknown error'})`);
+    });
     // Write stdin if provided
     if (invocation.stdin) {
       stdinStream.write(invocation.stdin);
@@ -270,19 +308,44 @@ export function execute(
     // Timeout: SIGTERM the process group first, SIGKILL after grace period
     const timer = setTimeout(() => {
       timedOut = true;
+      if (!activeChildren.has(child)) {
+        // An unrelated session may still hold a copy of the pipes.
+        stdoutStream.destroy();
+        stderrStream.destroy();
+        return;
+      }
       killProcessGroup(child, 'SIGTERM');
       killTimer = setTimeout(() => {
-        if (!processExited) {
-          killProcessGroup(child, 'SIGKILL');
-        }
+        if (activeChildren.has(child)) killProcessGroup(child, 'SIGKILL');
+        stdoutStream.destroy();
+        stderrStream.destroy();
       }, KILL_GRACE_PERIOD);
     }, timeoutMs);
 
-    child.on('close', (code) => {
-      processExited = true;
+    const stopTracking = () => {
       clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       activeChildren.delete(child);
+    };
+
+    child.once('exit', () => {
+      activeChildren.delete(child);
+      // A descendant can keep inherited pipes open, delaying 'close'.
+      // Signal only our detached POSIX group. Never fall back to a stale
+      // PID or invoke Windows taskkill after the group leader has exited.
+      if (process.platform !== 'win32' && child.pid) {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ESRCH') {
+            debug('Could not terminate remaining child processes.');
+          }
+        }
+      }
+    });
+
+    child.on('close', (code) => {
+      stopTracking();
       resolve({
         exitCode: code ?? 1,
         stdout: stripAnsi(stdout),
@@ -293,10 +356,7 @@ export function execute(
     });
 
     child.on('error', (err) => {
-      processExited = true;
-      clearTimeout(timer);
-      if (killTimer) clearTimeout(killTimer);
-      activeChildren.delete(child);
+      stopTracking();
       resolve({
         exitCode: 1,
         stdout: '',

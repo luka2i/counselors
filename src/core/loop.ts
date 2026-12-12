@@ -66,20 +66,14 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   let outcome: LoopResult['outcome'] = 'completed';
   let aborted = false;
 
-  // SIGINT: let the current round finish, then stop the loop.
-  // Second SIGINT falls through to the executor's handler which force-exits.
-  let sigintCount = 0;
-  const sigintHandler = () => {
-    sigintCount++;
-    if (sigintCount === 1) {
-      aborted = true;
-      outcome = 'aborted';
-      // Suppress the executor's auto-exit so we can write manifests
-      clearSigintExit();
-    }
-    // Second SIGINT: re-register original behavior (process will exit via executor handler)
+  const interrupt = (signal: NodeJS.Signals) => {
+    aborted = true;
+    outcome = 'aborted';
+    // Ctrl+C allows the current round's manifests to be written.
+    if (signal === 'SIGINT') clearSigintExit();
   };
-  process.on('SIGINT', sigintHandler);
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+  for (const signal of signals) process.on(signal, interrupt);
 
   try {
     for (let round = 1; round <= maxRounds; round++) {
@@ -190,7 +184,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       }
     }
   } finally {
-    process.removeListener('SIGINT', sigintHandler);
+    for (const signal of signals) process.removeListener(signal, interrupt);
   }
 
   return { rounds: completedRounds, outcome };

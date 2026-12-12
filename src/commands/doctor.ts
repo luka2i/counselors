@@ -7,6 +7,7 @@ import {
   AMP_SETTINGS_FILE,
   CONFIG_FILE,
 } from '../constants.js';
+import { hasReadOnlyAmpSettings } from '../core/amp-utils.js';
 import { loadConfig } from '../core/config.js';
 import { findBinary, getBinaryVersion } from '../core/discovery.js';
 import { detectInstallation } from '../core/upgrade.js';
@@ -119,7 +120,7 @@ export function registerDoctorCommand(program: Command): void {
         ([id, t]) => (t.adapter ?? id) === 'amp',
       );
       if (hasAmp) {
-        if (existsSync(AMP_SETTINGS_FILE)) {
+        if (hasReadOnlyAmpSettings()) {
           checks.push({
             name: 'Amp settings file',
             status: 'pass',
@@ -129,7 +130,8 @@ export function registerDoctorCommand(program: Command): void {
           checks.push({
             name: 'Amp settings file',
             status: 'warn',
-            message: 'Not found. Amp read-only mode may not work.',
+            message:
+              'Missing or unsafe Amp settings. Restore the bundled read-only allowlist to use strict mode.',
           });
         }
         if (existsSync(AMP_DEEP_SETTINGS_FILE)) {

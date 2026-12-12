@@ -3,6 +3,7 @@ import type { Command } from 'commander';
 import { dispatch } from '../core/dispatcher.js';
 import { safeWriteFile } from '../core/fs-utils.js';
 import { generateSlug } from '../core/prompt-builder.js';
+import { eligibleToolIds } from '../core/read-only.js';
 import { synthesize } from '../core/synthesis.js';
 import type { RunManifest, ToolReport } from '../types.js';
 import { info } from '../ui/logger.js';
@@ -54,11 +55,17 @@ export function registerRunCommand(program: Command): void {
         // Resolve tools
         const resolved = await resolveTools(opts, cwd);
         if (!resolved) return;
-        const { toolIds, config } = resolved;
+        const { config } = resolved;
 
         // Resolve read-only policy
         const readOnlyPolicy = resolveReadOnlyPolicy(opts.readOnly, config);
         if (!readOnlyPolicy) return;
+
+        const toolIds = eligibleToolIds(
+          config,
+          resolved.toolIds,
+          readOnlyPolicy,
+        );
 
         // Resolve prompt
         const prompt = await resolvePrompt(promptArg, opts, cwd, config);

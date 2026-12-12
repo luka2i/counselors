@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -25,6 +25,20 @@ function run(args: string, options?: { env?: Record<string, string> }): string {
   } catch (e: any) {
     return `${(e.stdout || '').trim()}\n${(e.stderr || '').trim()}`;
   }
+}
+
+function makeOldRun(outDir: string, xdg: string): string {
+  const result = spawnSync(
+    process.execPath,
+    [CLI, 'mkdir', 'old run', '-o', outDir, '--json'],
+    {
+      cwd: xdg,
+      env: { ...process.env, XDG_CONFIG_HOME: xdg },
+      encoding: 'utf8',
+    },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  return JSON.parse(result.stdout).outputDir;
 }
 
 describe('CLI', () => {
@@ -581,6 +595,45 @@ describe('CLI', () => {
     expect(output).toContain('Dry run');
   });
 
+  it('requires explicit consent for a project output override and preserves unrelated directories', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'counselors-project-'));
+    try {
+      const out = join(cwd, 'shared');
+      const runDir = makeOldRun(out, cwd);
+      const unrelated = join(out, 'documents');
+      mkdirSync(unrelated);
+      const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+      for (const dir of [unrelated, runDir]) utimesSync(dir, old, old);
+      writeFileSync(
+        join(cwd, '.counselors.json'),
+        JSON.stringify({ defaults: { outputDir: out } }),
+      );
+      const cleanup = (...args: string[]) =>
+        spawnSync(
+          process.execPath,
+          [CLI, 'cleanup', '--yes', '--json', ...args],
+          {
+            env: { ...process.env, XDG_CONFIG_HOME: cwd },
+            cwd,
+            encoding: 'utf8',
+          },
+        );
+      const refused = cleanup();
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain('--output-dir');
+      expect(existsSync(runDir)).toBe(true);
+      const allowed = cleanup('-o', out);
+      expect(allowed.status, allowed.stderr).toBe(0);
+      expect(JSON.parse(allowed.stdout).deleted).toEqual([runDir]);
+      expect(existsSync(unrelated)).toBe(true);
+      expect(
+        JSON.parse(cleanup('-o', out, '--dry-run').stdout).candidates,
+      ).toEqual([]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('cleanup deletes old output directories by default (older than 1 day)', () => {
     const xdg = mkdtempSync(join(tmpdir(), 'counselors-test-'));
     try {
@@ -590,9 +643,8 @@ describe('CLI', () => {
       const outDir = join(xdg, 'out');
       mkdirSync(outDir, { recursive: true });
 
-      const oldRun = join(outDir, 'old-run');
+      const oldRun = makeOldRun(outDir, xdg);
       const newRun = join(outDir, 'new-run');
-      mkdirSync(oldRun, { recursive: true });
       mkdirSync(newRun, { recursive: true });
 
       const now = Date.now();
@@ -637,8 +689,7 @@ describe('CLI', () => {
       const outDir = join(xdg, 'out');
       mkdirSync(outDir, { recursive: true });
 
-      const oldRun = join(outDir, 'old-run');
-      mkdirSync(oldRun, { recursive: true });
+      const oldRun = makeOldRun(outDir, xdg);
       const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
       utimesSync(oldRun, twoDaysAgo, twoDaysAgo);
 
@@ -984,8 +1035,7 @@ describe('CLI', () => {
       const outDir = join(xdg, 'out');
       mkdirSync(outDir, { recursive: true });
 
-      const oldRun = join(outDir, 'old-run');
-      mkdirSync(oldRun, { recursive: true });
+      const oldRun = makeOldRun(outDir, xdg);
       const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
       utimesSync(oldRun, twoDaysAgo, twoDaysAgo);
 

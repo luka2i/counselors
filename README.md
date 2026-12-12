@@ -14,6 +14,8 @@
 
 This fork publishes its own [releases](https://github.com/luka2i/counselors/releases) and [changelog](CHANGELOG.md). The executable is still `counselors`.
 
+[Version 0.6.1](https://github.com/luka2i/counselors/releases/tag/v0.6.1) makes cleanup safer, applies strict read-only checks during loop preparation, and stops leftover processes on macOS and Linux.
+
 ## Install
 
 Choose one method. The examples use Bash. Install and sign in to at least one [provider CLI](#providers) separately, or start with [local models](#local-models).
@@ -29,16 +31,16 @@ counselors --version
 
 ### Standalone on macOS or Linux
 
-The installer supports arm64 and x64. It checks the binary against its release SHA-256 checksum. Download the [v0.6.0 installer](https://github.com/luka2i/counselors/blob/v0.6.0/install.sh) in a scratch directory and review it before running it.
+The installer supports arm64 and x64. It checks the binary against its release SHA-256 checksum. Download the [v0.6.1 installer](https://github.com/luka2i/counselors/blob/v0.6.1/install.sh) in a scratch directory and review it before running it.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/luka2i/counselors/v0.6.0/install.sh -o install-counselors.sh
+curl -fsSL https://raw.githubusercontent.com/luka2i/counselors/v0.6.1/install.sh -o install-counselors.sh
 ```
 
 The default destination is `~/.local/bin`. Set `INSTALL_DIR` to change it. Put that directory first on your `PATH` if you have another copy installed.
 
 ```bash
-COUNSELORS_VERSION=v0.6.0 bash install-counselors.sh
+COUNSELORS_VERSION=v0.6.1 bash install-counselors.sh
 export PATH="${INSTALL_DIR:-$HOME/.local/bin}:$PATH"
 counselors --version
 ```
@@ -153,7 +155,7 @@ Preview a request that includes a file. Inspect the generated `prompt.md` for se
 counselors mkdir "Which comparison is wrong?" --context review.md --json
 ```
 
-In v0.6.0, combining `run -f` with `--context` can give stdin tools extra content that file-based tools never see. For a consistent comparison, put all context directly in the prompt file and use `-f` alone. If that file already lives in a subdirectory of the output root, `run` reuses its directory and may overwrite previous reports.
+In v0.6.1, `-f` with `--context` writes the combined prompt into a fresh run directory. File and stdin tools receive the same context. With v0.6.0, put the context in the file yourself and use `-f` alone. On both versions, using `-f` alone inside an existing output subdirectory can overwrite previous reports.
 
 ## Multi-round reviews
 
@@ -171,7 +173,7 @@ counselors loop --preset bughunt "Check sorting and missing tests" --rounds 3 --
 ```
 
 - **Presets.** `bughunt`, `contracts`, `invariants`, `regression`, and `security` default to three rounds. `hotspots` defaults to four. All six request strict read-only dispatch by default. You can also pass a YAML file path to `--preset`. Start with the [bughunt definition](assets/presets/bughunt.yml). The fields `name` and `description` are required, while `defaultRounds` and `defaultReadOnly` are optional.
-- **Preparation.** Presets and ordinary inline questions run discovery and prompt writing through the first selected tool. Use `--discovery-tool` to choose another profile. Without a preset, `-f`, piped input, or `--no-inline-enhancement` skips those steps. Every loop adds review guidelines.
+- **Preparation.** In v0.6.1, presets and ordinary inline questions use the first eligible tool for discovery and prompt writing. Use `--discovery-tool` to choose another profile. Without a preset, `-f`, piped input, or `--no-inline-enhancement` skips those steps. Every loop adds review guidelines.
 - **Stopping.** `--duration` is checked between rounds. The first round always starts, and an active round can exceed the duration. Set `--rounds` as well if you want a count limit. By default, the loop stops early when total words fall below 30% of the previous round. Set `--convergence-threshold 0` to disable this check.
 
 ## Results and automation
@@ -245,11 +247,12 @@ Run trusted executables in a trusted directory. A read-only agent can still read
 | `strict` | `enforced` | Skip tools whose adapters report less than enforced protection. |
 | `off` | `none` | Omit optional read-only restrictions. The CLI’s own policies still apply. |
 
-**Limits in v0.6.0**
+**What strict mode covers**
 
 - Claude, Codex, and Gemini report enforced protection. Grok and Amp deep mode report best effort. Antigravity uses session settings and can downgrade when it finds broader or unreadable permission settings.
-- Amp can report enforced protection even if its settings file is missing. Check `doctor` warnings. Custom profiles rely on the level you declare. Native local chat is marked enforced because it receives text.
-- A dry run previews commands before strict filtering. Loop discovery and prompt writing request restrictions but skip the normal eligibility check. Choose a trusted discovery profile or use a non-preset file loop to skip preparation.
+- In v0.6.1, strict Amp profiles require a readable, regular settings file with a nonempty subset of the [bundled read-only tools](assets/amp-readonly-settings.json) and no other settings. Check `doctor` warnings. Custom profiles rely on the level you declare. Native local chat is marked enforced because it receives text.
+- In v0.6.1, strict mode filters dry runs and checks both loop preparation phases. An ineligible `--discovery-tool` stops the run. A preset cannot weaken your configured policy. You can still override it with `--read-only`.
+- In v0.6.0, check the Amp settings file yourself. Dry runs show unfiltered tools and loop preparation skips eligibility checks. Use a trusted discovery profile or skip preparation with a non-preset file loop.
 - The [child process environment](src/core/executor.ts) can include several providers’ API keys, even for custom and local tools. Unset unrelated credentials. Exclude run directories from version control and redact reports before sharing them.
 
 ## Troubleshooting
@@ -272,7 +275,10 @@ counselors upgrade --check
 counselors upgrade --dry-run
 ```
 
-**Use a dedicated output directory.** Cleanup considers the age of immediate subdirectories and does not verify that Counselors created them. Inspect the project’s `outputDir` and preview the candidates before deleting anything. The default age is one day.
+**Use a dedicated output directory.** Preview candidates before deleting anything. Cleanup uses the modification time of immediate subdirectories. The default age is one day.
+
+- In v0.6.1, cleanup recognizes a matching `.counselors-run` marker or a legacy run with a matching timestamped directory, `prompt.md`, and valid `run.json`. Incomplete legacy runs may need manual review. If a project changes the output directory, specify the intended path with `--output-dir` even with `--yes`.
+- In v0.6.0, cleanup considers every old subdirectory. Check the project’s `outputDir` carefully.
 
 ```bash
 counselors cleanup --dry-run --older-than 7d

@@ -1,6 +1,6 @@
 {
   "name": "@luka2i/counselors",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Parallel CLI reviews with Grok, Antigravity and local models",
   "type": "module",
   "bin": {
@@ -22,8 +22,8 @@
     "cross-spawn": "^7.0.6",
     "ora": "^8.0.0",
     "p-limit": "^6.0.0",
-    "strip-ansi": "^7.1.0",
-    "yaml": "^2.8.2",
+    "strip-ansi": "^7.2.0",
+    "yaml": "^2.9.1",
     "zod": "^4.6.6"
   },
   "devDependencies": {

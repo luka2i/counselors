@@ -599,4 +599,35 @@ setInterval(() => {}, 1000);
       rmSync(markerPath, { force: true });
     }
   });
+
+  it.skipIf(process.platform === 'win32').each(['ignore', 'inherit'])(
+    'stops grandchildren with %s stdio when their parent exits',
+    async (stdio) => {
+      const dir = mkdtempSync(join(tmpdir(), 'counselors-orphan-'));
+      const grandchild = `
+        setTimeout(() => require('node:fs').writeFileSync('marker', 'orphan'), 600);
+      `;
+      const parent = `
+        const { spawn } = require('node:child_process');
+        spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], {
+          stdio: ${JSON.stringify(stdio)},
+        }).unref();
+        console.log('finished');
+      `;
+
+      try {
+        const result = await execute(
+          { cmd: process.execPath, args: ['-e', parent], cwd: dir },
+          3_000,
+        );
+        expect(result.exitCode).toBe(0);
+        expect(result.timedOut).toBe(false);
+        expect(result.stdout.trim()).toBe('finished');
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        expect(existsSync(join(dir, 'marker'))).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

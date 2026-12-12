@@ -2,10 +2,12 @@ import { join, resolve } from 'node:path';
 import type { Command } from 'commander';
 import { getExecutionBoilerplate } from '../core/boilerplate.js';
 import { parseDurationMs } from '../core/cleanup.js';
+import { stricterReadOnly } from '../core/config.js';
 import { safeWriteFile } from '../core/fs-utils.js';
 import { runLoop } from '../core/loop.js';
 import { generateSlug } from '../core/prompt-builder.js';
 import { writePrompt } from '../core/prompt-writer.js';
+import { eligibleToolIds } from '../core/read-only.js';
 import { runRepoDiscovery } from '../core/repo-discovery.js';
 import { synthesizeFinal } from '../core/synthesis.js';
 import { getPresetNames, resolvePreset } from '../presets/index.js';
@@ -58,7 +60,7 @@ export function registerLoopCommand(program: Command): void {
     .option('--list-presets', 'List built-in presets and exit')
     .option(
       '--discovery-tool <id>',
-      'Tool for discovery and prompt-writing phases (default: first tool)',
+      'Tool for discovery and prompt-writing phases (default: first eligible tool)',
     )
     .option(
       '--no-inline-enhancement',
@@ -116,7 +118,7 @@ export function registerLoopCommand(program: Command): void {
       // Resolve tools
       const resolved = await resolveTools(opts, cwd);
       if (!resolved) return;
-      const { toolIds, config } = resolved;
+      const { config } = resolved;
 
       // Resolve read-only policy
       let readOnlyPolicy = resolveReadOnlyPolicy(opts.readOnly, config);
@@ -181,9 +183,14 @@ export function registerLoopCommand(program: Command): void {
           rounds = preset.defaultRounds;
         }
         if (!opts.readOnly && preset.defaultReadOnly) {
-          readOnlyPolicy = preset.defaultReadOnly;
+          readOnlyPolicy = stricterReadOnly(
+            readOnlyPolicy,
+            preset.defaultReadOnly,
+          );
         }
       }
+
+      const toolIds = eligibleToolIds(config, resolved.toolIds, readOnlyPolicy);
 
       // Resolve prompt
       let promptContent: string;
@@ -193,10 +200,13 @@ export function registerLoopCommand(program: Command): void {
       const reporter = createReporter({ dryRun: opts.dryRun });
       const getDiscoveryToolId = (): string | null => {
         const discoveryToolId = opts.discoveryTool ?? toolIds[0];
-        if (!config.tools[discoveryToolId]) {
+        if (!Object.hasOwn(config.tools, discoveryToolId)) {
           error(`Discovery tool "${discoveryToolId}" not configured.`);
           process.exitCode = 1;
           return null;
+        }
+        if (opts.discoveryTool) {
+          eligibleToolIds(config, [discoveryToolId], readOnlyPolicy);
         }
         return discoveryToolId;
       };
@@ -211,7 +221,7 @@ export function registerLoopCommand(program: Command): void {
           return;
         }
 
-        // Discovery tool: first tool or explicit --discovery-tool
+        // Use the first eligible profile unless one was explicitly requested.
         const discoveryToolId = getDiscoveryToolId();
         if (!discoveryToolId) return;
 
@@ -229,6 +239,7 @@ export function registerLoopCommand(program: Command): void {
             const discovery = await runRepoDiscovery({
               config,
               toolId: discoveryToolId,
+              readOnlyPolicy,
               cwd,
               target: promptArg,
               onProgress: (event) => {
@@ -253,6 +264,7 @@ export function registerLoopCommand(program: Command): void {
             const result = await writePrompt({
               config,
               toolId: discoveryToolId,
+              readOnlyPolicy,
               cwd,
               userInput: promptArg,
               presetDescription: preset.description,
@@ -306,6 +318,7 @@ export function registerLoopCommand(program: Command): void {
               const discovery = await runRepoDiscovery({
                 config,
                 toolId: discoveryToolId,
+                readOnlyPolicy,
                 cwd,
                 target: promptArg,
                 onProgress: (event) => {
@@ -329,6 +342,7 @@ export function registerLoopCommand(program: Command): void {
               const result = await writePrompt({
                 config,
                 toolId: discoveryToolId,
+                readOnlyPolicy,
                 cwd,
                 userInput: promptArg ?? promptContent,
                 presetDescription: INLINE_PROMPT_ENHANCEMENT_DESCRIPTION,

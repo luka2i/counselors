@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { AMP_DEEP_SETTINGS_FILE, AMP_SETTINGS_FILE } from '../constants.js';
+import { hasReadOnlyAmpSettings } from '../core/amp-utils.js';
 import type {
   CostInfo,
   ExecResult,
@@ -12,9 +13,25 @@ import type {
 import { BaseAdapter } from './base.js';
 
 export function isAmpDeepMode(flags?: string[]): boolean {
-  if (!flags) return false;
-  const idx = flags.indexOf('deep');
-  return idx > 0 && flags[idx - 1] === '-m';
+  return (
+    flags?.some(
+      (flag, i) =>
+        /^(?:-m|--mode)=deep$/.test(flag) ||
+        ((flag === '-m' || flag === '--mode') && flags[i + 1] === 'deep'),
+    ) ?? false
+  );
+}
+
+function canEnforceReadOnly(flags?: string[]): boolean {
+  return (
+    !isAmpDeepMode(flags) &&
+    !flags?.some(
+      (f) =>
+        f === '--' ||
+        /^--(?:settings-file|dangerously-allow-all)(?:=|$)/.test(f),
+    ) &&
+    hasReadOnlyAmpSettings()
+  );
 }
 
 export class AmpAdapter extends BaseAdapter {
@@ -49,9 +66,9 @@ export class AmpAdapter extends BaseAdapter {
   ];
 
   getEffectiveReadOnlyLevel(toolConfig: ToolConfig): ReadOnlyLevel {
-    return isAmpDeepMode(toolConfig.extraFlags)
-      ? 'bestEffort'
-      : this.readOnly.level;
+    return canEnforceReadOnly(toolConfig.extraFlags)
+      ? 'enforced'
+      : 'bestEffort';
   }
 
   buildInvocation(req: RunRequest): Invocation {
@@ -65,7 +82,14 @@ export class AmpAdapter extends BaseAdapter {
 
     const settingsFile = isDeep ? AMP_DEEP_SETTINGS_FILE : AMP_SETTINGS_FILE;
 
-    if (req.readOnlyPolicy !== 'none' && existsSync(settingsFile)) {
+    if (req.readOnlyPolicy === 'enforced') {
+      if (!canEnforceReadOnly(req.extraFlags)) {
+        throw new Error(
+          'Amp cannot enforce read-only mode. Check the profile and run counselors doctor.',
+        );
+      }
+      args.push('--settings-file', settingsFile);
+    } else if (req.readOnlyPolicy !== 'none' && existsSync(settingsFile)) {
       args.push('--settings-file', settingsFile);
     }
 

@@ -2,13 +2,15 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveAdapter } from '../adapters/index.js';
-import type { Config } from '../types.js';
+import type { Config, ReadOnlyLevel } from '../types.js';
 import type { ProgressEvent } from './dispatcher.js';
 import { execute } from './executor.js';
+import { eligibleToolIds } from './read-only.js';
 import { buildToolReport } from './text-utils.js';
 
 export interface RepoDiscoveryOptions {
   config: Config;
+  readOnlyPolicy?: ReadOnlyLevel;
   toolId: string;
   cwd: string;
   target?: string;
@@ -34,6 +36,9 @@ export async function runRepoDiscovery(
     throw new Error(`Tool "${toolId}" not configured for discovery.`);
   }
 
+  // Recheck dynamic permissions before each phase, even after discovery.
+  const policy = options.readOnlyPolicy ?? config.defaults.readOnly;
+  eligibleToolIds(config, [toolId], policy);
   const adapter = resolveAdapter(toolId, toolConfig);
 
   const targetClause = target
@@ -55,23 +60,23 @@ Be concise. This output will be passed to another agent as context for a more de
 
   const tmpDir = mkdtempSync(join(tmpdir(), 'counselors-discover-'));
   const promptFile = join(tmpDir, 'discover-prompt.md');
-  writeFileSync(promptFile, prompt, 'utf-8');
-
   const timeout = toolConfig.timeout ?? config.defaults.timeout;
-  const invocation = adapter.buildInvocation({
-    prompt,
-    promptFilePath: promptFile,
-    toolId,
-    outputDir: tmpDir,
-    readOnlyPolicy: 'enforced',
-    timeout,
-    cwd,
-    binary: toolConfig.binary,
-    extraFlags: toolConfig.extraFlags,
-  });
-
   let result;
   try {
+    writeFileSync(promptFile, prompt, 'utf-8');
+
+    const invocation = adapter.buildInvocation({
+      prompt,
+      promptFilePath: promptFile,
+      toolId,
+      outputDir: tmpDir,
+      readOnlyPolicy: policy === 'enforced' ? 'enforced' : 'bestEffort',
+      timeout,
+      cwd,
+      binary: toolConfig.binary,
+      extraFlags: toolConfig.extraFlags,
+    });
+
     result = await execute(invocation, timeout * 1000, (pid) => {
       onProgress?.({ toolId, event: 'started', pid });
     });

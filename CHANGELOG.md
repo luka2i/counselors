@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.6.1
+
+### Fixed
+
+- Stop remaining processes in the CLI’s own POSIX process group when the CLI exits, including descendants that hold output pipes open. Stop launching queued tools on interruption. Adapted from [Joël Kuijper’s upstream contribution](https://github.com/aarondfrancis/counselors/pull/32).
+- Apply strict read-only checks to previews, discovery, prompt writing, and dispatch. A preset can strengthen the configured policy. Amp requires a verified read-only tool list for strict mode.
+- Keep the source file intact and pass the same context to file and stdin profiles when combining `-f` and `--context`.
+- Restrict cleanup to recognized run directories. Recheck each candidate before deletion and require an explicit `--output-dir` for project overrides.
+
+### Changed
+
+- Update `strip-ansi` to 7.2.0 and `yaml` to 2.9.1.
+
 ## 0.6.0
 
 First independently maintained release from luka2i, based on upstream 0.5.2.
