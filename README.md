@@ -1,591 +1,299 @@
-# counselors
+# Counselors
 
-An independently maintained fork of [Counselors by Aaron Francis](https://github.com/aarondfrancis/counselors), maintained by [luka2i](https://github.com/luka2i). The Antigravity adapter was contributed by [Kiruna Labs](https://github.com/aarondfrancis/counselors/pull/44) to the Counselors ecosystem.
+[![CI](https://github.com/luka2i/counselors/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/luka2i/counselors/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/luka2i/counselors)](https://github.com/luka2i/counselors/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Fan out prompts to multiple AI coding agents in parallel.
+**Send one question to several AI coding tools in parallel.** Counselors runs the CLIs you already use, saves each answer as Markdown, and records the status of every tool in JSON. Compare the answers yourself or let the tools refine their reviews over several rounds.
 
-`counselors` dispatches the same prompt to Claude, Codex, Gemini, Antigravity, Grok, local models, Amp, or custom tools simultaneously, collects their responses, and writes everything to a structured output directory.
+[Install](#install) · [Quick start](#quick-start) · [Providers](#providers) · [Local models](#local-models) · [Multi-round reviews](#multi-round-reviews) · [Troubleshooting](#troubleshooting)
 
-No MCP servers, no direct API integrations, no complex configuration. It just calls your locally installed CLI tools.
+## Why this fork?
 
-## Will this get me banned from my provider?
+[luka2i](https://github.com/luka2i) maintains this fork of [Aaron Francis’s Counselors](https://github.com/aarondfrancis/counselors) independently. [Version 0.6.0](https://github.com/luka2i/counselors/releases/tag/v0.6.0) adds native Grok CLI support, integrates the [Antigravity adapter by Till Pieper and Kiruna Labs](https://github.com/aarondfrancis/counselors/pull/44), and lets you mix Ollama and LM Studio models with hosted agents.
 
-Counselors only uses providers' **first-party CLI tools**. It does not call provider APIs directly, it does not extract or reuse auth tokens, and it does not do anything "tricky" behind the scenes. It literally runs the official CLI binaries you already installed, the same way you would from your terminal.
+This fork publishes its own [releases](https://github.com/luka2i/counselors/releases) and [changelog](CHANGELOG.md). The executable is still `counselors`.
 
-You are still subject to each provider's terms and rate limits. Counselors is just an orchestrator around the CLIs.
+## Install
 
-## Agentic quickstart
+Choose one method. The examples use Bash. Install and sign in to at least one [provider CLI](#providers) separately, or start with [local models](#local-models).
 
-Install the CLI yourself first (pick one):
+### With npm
 
-- npm (requires Node 20+): `npm install -g https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz`
-- Standalone binary: `curl -fsSL https://github.com/luka2i/counselors/raw/main/install.sh | bash`
-
-Then paste this to your AI coding agent:
-
-```
-Run `counselors init --auto` to discover and configure installed AI CLIs. Then run `counselors skill` to see how to create a skill for the counselors CLI.
-```
-
-Your agent will configure available tools and set up the `/counselors` slash command.
-
-### Updating your skill
-
-The recommended skill template changes over time. If you already installed `/counselors` in your agent system, don’t blindly overwrite it.
-
-Copy/paste this into your AI coding agent:
-
-```
-The counselors CLI has an updated skill template.
-
-1. Run `counselors skill` and capture the full output.
-2. Open my existing counselors skill file and compare VERY CAREFULLY for anything that changed.
-3. Apply the updates manually; do not blindly overwrite.
-4. If you need more context, check the git history for the skill template here:
-   https://github.com/luka2i/counselors/commits/main/src/commands/skill.ts
-```
-
-**How it works:**
-
-1. You invoke the Counselors skill with a prompt
-2. Your agent gathers context from the codebase
-3. Your agent asks which other agents you want to consult
-4. Counselors fans out to those agents in parallel for independent research
-5. Each agent writes a structured markdown report
-6. Your main agent synthesizes and presents the results
-
-**Example:** after a big refactor, ask your agents for a second opinion:
-
-```
-/counselors We just completed a major refactor of the authentication module.
-Review the changes for edge cases, test gaps, or regressions we might have missed.
-```
-
-Your main agent handles the rest — it gathers relevant code, recent commits, and assembles a detailed prompt before dispatching to the counselors.
-
-## Human quickstart
-
-Install the CLI (pick one):
-
-- npm (requires Node 20+): `npm install -g https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz`
-- Standalone binary: `curl -fsSL https://github.com/luka2i/counselors/raw/main/install.sh | bash`
+Use Node.js 20 or newer. This installs `@luka2i/counselors` from the latest GitHub release.
 
 ```bash
-# Discover installed AI CLIs and create a config
-counselors init
-
-# Send a prompt to all configured tools
-counselors run "Trace the state management flow in the dashboard and flag any brittleness or stale state bugs"
-
-# Send to specific tools only
-counselors run -t claude-default,codex-gpt-6.2-sol "Review src/api/ for security issues and missing edge cases"
+npm install -g https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz
+counselors --version
 ```
 
-## Supported tools
+### Standalone on macOS or Linux
 
-| Tool | Adapter | Read-Only | Install |
-|------|---------|-----------|---------|
-| Claude Code | `claude` | enforced | [docs](https://docs.anthropic.com/en/docs/claude-code) |
-| OpenAI Codex | `codex` | enforced | [github](https://github.com/openai/codex) |
-| Gemini CLI | `gemini` | enforced | [github](https://github.com/google-gemini/gemini-cli) |
-| Grok CLI | `grok` | best effort | [docs](https://docs.grok.com/build/overview) |
-| Ollama / LM Studio | native CLI or `codex` profile | text-only or Codex read-only sandbox | [Codex CLI](https://developers.openai.com/codex/cli/reference/) |
-| Antigravity CLI | `antigravity` | depends on permissions | [docs](https://antigravity.google/docs/cli/install) |
-| Amp CLI | `amp` | enforced | [ampcode.com](https://ampcode.com) |
-| Custom | user-defined | configurable | — |
-
-### Grok, Antigravity and local models
-
-Run `counselors tools add grok` or `counselors tools add antigravity` and select the CLI default or enter a model ID available on your account. Grok uses the installed CLI login or `XAI_API_KEY`. The default profiles are `grok-default` and `antigravity-default`. Existing custom profiles can coexist with these names.
-
-Start the local server and load your model. The default driver uses `ollama run` or `lms chat` to send the prompt directly to the model. Use the exact ID from `ollama list` or `lms ls --llm`. Replace the example IDs with your own.
+The installer supports arm64 and x64. It checks the binary against its release SHA-256 checksum. Download the [v0.6.0 installer](https://github.com/luka2i/counselors/blob/v0.6.0/install.sh) in a scratch directory and review it before running it.
 
 ```bash
-counselors tools add-local ollama qwen2.5:7b
-counselors tools add-local lmstudio local-model-id
-counselors tools test ollama lmstudio
-counselors run -t ollama,lmstudio -f review-with-code.md
+curl -fsSL https://raw.githubusercontent.com/luka2i/counselors/v0.6.0/install.sh -o install-counselors.sh
 ```
 
-Run `counselors tools models` to inspect all model choices or `counselors tools models grok --json` to inspect one catalog. Grok and Antigravity query the installed CLI. Claude and Codex include presets from the December 9, 2026 CLI catalogs. Gemini lists CLI-supported IDs for eligible accounts. Amp supports its configured model, provider/model IDs and legacy modes. Use **Custom model** to select a model provided by your account.
-
-Set `"optIn": true` on a profile to run it only when explicitly selected by tool ID or group. Plain `run`, `loop`, and `tools test` use the default profiles.
-
-Each profile supports `run` and `loop`. Add `--name NAME` to configure more models from the same provider. Native chat receives the input text and bounded excerpts of previous round responses. Include relevant code in a prompt file for text-only review. For repository-aware models, pass `--driver codex` and use a Codex-compatible tool-calling model. That driver uses `codex exec --oss`, disables web search and requires compatible runtime versions (Ollama 0.13.4 or newer).
-
-## Commands
-
-### `run [prompt]`
-
-Dispatch a prompt to configured tools in parallel.
+The default destination is `~/.local/bin`. Set `INSTALL_DIR` to change it. Put that directory first on your `PATH` if you have another copy installed.
 
 ```bash
-counselors run "Your prompt here"
-counselors run -f prompt.md              # Use a prompt file
-echo "prompt" | counselors run           # Read from stdin
-counselors run --dry-run "Show plan"     # Preview without executing
-counselors run -t opus,opus,opus "Review this"  # Run the same tool multiple times
+COUNSELORS_VERSION=v0.6.0 bash install-counselors.sh
+export PATH="${INSTALL_DIR:-$HOME/.local/bin}:$PATH"
+counselors --version
 ```
 
-| Flag | Description |
-|------|-------------|
-| `-f, --file <path>` | Use a prompt file (no wrapping) |
-| `-t, --tools <tools>` | Comma-separated tool IDs |
-| `-g, --group <groups>` | Comma-separated group name(s) (expands to tool IDs) |
-| `--context <paths>` | Gather context from paths (comma-separated, or `.` for git diff) |
-| `--read-only <level>` | `strict`, `best-effort`, `off` (defaults to config `readOnly`) |
-| `--dry-run` | Show what would run without executing |
-| `--json` | Output manifest as JSON |
-| `-o, --output-dir <dir>` | Base output directory |
+## Quick start
 
-### `loop [prompt]`
-
-Multi-round dispatch — agents iterate, seeing prior outputs each round.
-
-Each round dispatches to all tools in parallel. Starting from round 2, each agent receives the outputs from all prior rounds, so it can build on previous analysis and avoid repeating findings.
-
-```text
-input: user prompt/focus (e.g.: "focus on the auth module", "look at the sidebar component")
-  |
-  +--> with --preset:
-  |      [repo discovery phase] --> [prompt-writing phase] --> execution prompt (includes boilerplate)
-  +--> without --preset:
-         inline arg prompt:
-           default: [repo discovery phase] --> [prompt-writing phase] --> enhanced execution prompt
-           opt-out: --no-inline-enhancement (skip discovery/prompt-writing)
-         file/stdin prompt: used as provided (discovery/prompt-writing skipped)
-
-all modes: execution boilerplate is always appended
-
-execution prompt
-      |
-      v
-+------------------------------- loop rounds -------------------------------+
-| round 1: dispatch to all selected tools in parallel                       |
-|          write per-tool outputs + round notes                             |
-|                                                                           |
-| round N>1: execution prompt + references to prior round outputs           |
-|            (new findings, challenge/refine prior findings)                |
-|            dispatch in parallel, write outputs + notes                    |
-|                                                                           |
-| stop when:                                                                |
-| - max rounds reached, or                                                  |
-| - duration expires, or                                                    |
-| - convergence threshold reached, or                                       |
-| - user aborts (Ctrl+C after current round)                                |
-+---------------------------------------------------------------------------+
-      |
-      v
-final notes + run manifest
-```
-
-```text
-Round behavior:
-
-round 1 prompt = base execution prompt
-
-
-round N prompt = base execution prompt
-               // Base execution prompt is amended with...
-               + "Prior Round Outputs" section
-               + @refs to recent prior tool outputs
-               + instruction to avoid duplicate findings, challenge/refine 
-                 prior claims, and expand from prior leads
-```
+Run these commands in an empty directory. Automatic setup adds recommended profiles for detected CLIs and keeps existing profile IDs. The profiles are saved in your user configuration.
 
 ```bash
-counselors loop "Find and fix test gaps in src/auth/" --rounds 5
-counselors loop --duration 30m "Hunt for edge cases"
-counselors loop --preset bughunt "src/api" --tools opus,codex
-counselors loop --preset hotspots "critical request path" --group smart
-counselors loop --list-presets
-```
-
-| Flag | Description |
-|------|-------------|
-| `--rounds <N>` | Number of dispatch rounds (default: 3) |
-| `--duration <time>` | Max total duration (e.g. `"30m"`, `"1h"`). If set without `--rounds`, runs unlimited rounds until time expires |
-| `--preset <name-or-path>` | Use a built-in preset (e.g. `"bughunt"`) or a custom `.yml/.yaml` preset file |
-| `--list-presets` | List built-in presets and exit |
-| `--no-inline-enhancement` | For non-preset inline prompts, skip discovery + prompt-writing enhancement |
-
-Plus all `run` flags: `-f`, `-t`, `-g`, `--context`, `--read-only`, `--dry-run`, `--json`, `-o`.
-
-**SIGINT handling:** First Ctrl+C finishes the current round gracefully. Second Ctrl+C force-exits immediately.
-
-**Presets** provide domain-specific multi-round workflows.
-
-Built-ins:
-- `bughunt` — bugs, edge cases, and missing test coverage
-- `security` — exploitable vulnerabilities and high-impact security flaws
-- `invariants` — impossible states and state synchronization problems
-- `regression` — behavior changes likely to break existing callers/users
-- `contracts` — mismatches between API producers and consumers
-- `hotspots` — high-impact bottlenecks, including O(n^2)+ patterns
-
-Custom presets (code-grounded):
-
-```yaml
-name: auth-audit
-description: |
-  Audit authentication and authorization code paths for real issues.
-  Ground every claim in repository evidence.
-  For each finding, include concrete file paths and explain the exact control/data flow.
-  Do not speculate about behavior that is not visible in code.
-defaultRounds: 3
-defaultReadOnly: bestEffort
-```
-
-```bash
-counselors loop --preset ./presets/auth-audit.yml "src/auth and middleware"
-counselors loop --preset ./presets/auth-audit.yml "session + token flows" --dry-run
-```
-
-Guidelines for "truth of the code" presets:
-- Write `description` so findings must cite concrete evidence (file paths, functions, branches, tests).
-- Require the agent to separate observed behavior from assumptions and call out unknowns explicitly.
-- Ask for reproducible checks (commands/tests) for each high-confidence claim.
-- Keep the focus target narrow in the prompt argument (specific dirs, modules, or request paths).
-
-### `mkdir [prompt]`
-
-Create a counselors output directory and optionally write `prompt.md` without dispatching.
-
-If you do not provide a prompt (arg, `-f`, or stdin), `mkdir` creates only the containing directory.
-
-Useful when an orchestrating agent wants counselors to own output-dir creation and just return paths.
-
-```bash
-counselors mkdir --json
-counselors mkdir "Review the auth flow for edge cases" --json
-echo "prompt" | counselors mkdir --json
-cat prompt.md | counselors mkdir --json
-counselors mkdir -f prompt.md --json
-```
-
-The JSON output includes:
-- `outputDir`
-- `promptFilePath` (`null` when no prompt was provided)
-- `slug`
-- `promptSource` (`none`, `inline`, `file`, or `stdin`)
-
-### `init`
-
-Interactive setup wizard. Discovers installed AI CLIs, lets you pick tools and models, runs validation tests.
-
-```bash
-counselors init          # Interactive
-counselors init --auto   # Non-interactive: discover tools, use defaults, output JSON
-```
-
-### `doctor`
-
-Check configuration health — verifies config file, tool binaries, versions, and read-only capabilities.
-
-```bash
+counselors init --auto
+counselors ls
 counselors doctor
 ```
 
-### `upgrade`
-
-Detect how `counselors` was installed and upgrade using the matching method when possible.
-
-Supported:
-- npm global
-- pnpm global
-- yarn global (classic)
-- Standalone binary installs (safe paths only: `~/.local/bin`, `~/bin`)
+Write a small, self-contained question to a new file.
 
 ```bash
-counselors upgrade
-counselors upgrade --check        # Show method/version only
-counselors upgrade --dry-run      # Show what would run
-counselors upgrade --force        # Force standalone self-upgrade outside safe locations
+cat > review.md <<'EOF'
+In JavaScript, a cart stores its prices as [2, 10, 3].
+What does prices.sort() return? Give one fix for numeric order.
+Use at most two sentences. No tools or file changes are needed.
+EOF
 ```
 
-### `cleanup`
-
-Delete run output directories older than a given age. Defaults to older than 1 day and uses your configured output directory (`defaults.outputDir`).
+If `counselors ls` showed no profiles, configure a [provider](#providers) or [local model](#local-models) first. Preview the commands without sending the prompt.
 
 ```bash
-counselors cleanup
-counselors cleanup --dry-run --older-than 7d
-counselors cleanup --older-than 36h --yes
+counselors run -f review.md --dry-run
 ```
 
-### `config`
-
-Print the config file path and the full resolved configuration as JSON.
+To send a real request to one tool, use an ID from `counselors ls`. This example requires the recommended Codex profile. Each invocation uses the chosen provider’s credentials, quota, and billing rules.
 
 ```bash
-counselors config
+counselors run -t codex-gpt-6.2-sol -f review.md
 ```
 
-### `tools`
+Look in `./agents/counselors/` for the new run directory. Open `summary.md` for the status and `codex-gpt-6.2-sol.md` for the answer.
 
-Manage configured tools.
+## Providers
 
-| Command | Description |
-|---------|-------------|
-| `tools discover` | Find installed AI CLIs on your system |
-| `tools add [tool]` | Add a built-in or custom tool |
-| `tools remove [tool]` | Remove tool(s) — interactive if no argument |
-| `tools rename <old> <new>` | Rename a tool ID |
-| `tools list` / `ls` | List configured tools (`-v` for full config) |
-| `tools test [tools...]` | Test tools with a quick "reply OK" prompt |
+An **adapter** knows how to launch a CLI. A **profile** is a saved combination of executable, model, and flags. Pass profile IDs to `--tools` and adapter names to `tools models`.
 
-### `groups`
+| Provider | Executable | Profile from `init --auto` | How model selection works |
+| --- | --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/overview) | `claude` | `claude-default` | CLI default, aliases, or built-in presets |
+| [OpenAI Codex](https://github.com/openai/codex) | `codex` | `codex-gpt-6.2-sol` | Explicit model preset |
+| [Grok CLI](https://docs.grok.com/build/overview) | `grok` | `grok-default` | CLI default or a model from the installed CLI |
+| [Antigravity](https://antigravity.google/docs/cli/install) | `agy` | `antigravity-default` | CLI default or a model from the installed CLI |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | `gemini` | Choose manually | Built-in presets for eligible accounts |
+| [Amp](https://ampcode.com/) | `amp` | `amp-default` | Configured default, model ID, or legacy mode |
+| [Ollama](https://ollama.com/) and [LM Studio](https://lmstudio.ai/docs/cli) | `ollama` or `lms` | Add manually | Exact local model ID |
+| Custom CLI | Your executable | Add manually | Your flags and input format |
 
-Manage predefined groups of tool IDs for easier reuse.
+Inspect the built-in catalogs before choosing a model. Grok and Antigravity also query their installed CLIs and fall back to the default entry if discovery fails. A listed model can still require a different account or plan.
 
 ```bash
+counselors tools models
+counselors tools models grok --json
+counselors tools models antigravity --json
+```
+
+For interactive setup, use `counselors init` without `--auto`. The `counselors tools add` wizard lets you add a model or a custom executable later. A custom tool can receive the prompt over stdin or a request to read a file. Grok can use the CLI login or `XAI_API_KEY`.
+
+## Compare four answers
+
+Use the four IDs below only if they appear in `counselors ls`. You can substitute your own IDs or shorten the list. The first command creates or updates the user-wide group named `review`.
+
+```bash
+counselors groups add review --tools claude-default,codex-gpt-6.2-sol,grok-default,antigravity-default
 counselors groups list
-counselors groups add smart --tools claude-opus,codex-5.3-xhigh,gemini-3-pro
-counselors groups add fast --tools codex-5.3-high,gemini-3-flash
-counselors groups add opus-swarm --tools claude-opus,claude-opus,claude-opus
-counselors groups remove fast
+counselors run --group review -f review.md --dry-run
+counselors run --group review -f review.md --json
 ```
 
-### `agent`
+In a v0.6.0 run of the [quick start](#quick-start) question, all four tools returned `[10, 2, 3]` and suggested `prices.sort((a, b) => a - b)`. Only Claude pointed out that `sort()` also mutates the array. If callers need the original order, sort a copy with `[...prices].sort((a, b) => a - b)`.
 
-Print setup and skill installation instructions.
+That last detail is worth testing even though only one reviewer mentioned it. See [five more review examples](docs/review-examples.md) for cases where reviewers disagreed.
 
-### `skill`
+## Local models
 
-Print a `/counselors` slash-command template for use inside Claude Code or other agents.
+Native chat sends text to the local CLI. Put the relevant code in the prompt because these profiles cannot open repository files on their own. For a local-only run, explicitly select local profile IDs.
+
+Start the service for your chosen runtime. Check which models are already installed with the corresponding command.
+
+```bash
+ollama list
+lms ls --llm
+```
+
+These examples use two downloaded models and the [sample prompt](#quick-start). Replace the model IDs with yours. Choose unused profile names. If you only have one runtime, add just that profile and pass its name alone to `--tools`.
+
+```bash
+counselors tools add-local ollama qwen2.5:0.5b --name ollama-demo
+counselors tools add-local lmstudio qwen/qwen3.6-27b --name studio-demo
+counselors run --tools ollama-demo,studio-demo -f review.md --json
+```
+
+The default driver uses each runtime’s native chat command. For repository access, add a separate profile with `--driver codex`. That option requires Codex, a running local provider, and a model compatible with Codex tool calls. Counselors disables Codex web search for that profile.
+
+## Prompts and context
+
+| Input | What happens |
+| --- | --- |
+| Inline question or piped text with `run` | Counselors wraps the question in a second-opinion request. |
+| `run -f` | Skips the review template. Useful for translations and tasks with a specific response format. Individual CLIs can still add instructions. |
+| `--context` | Collects the named files first, then adds staged and unstaged Git changes if space remains. Use `.` for the diff alone. |
+| `mkdir` | Prepares an output directory without calling a model. With a prompt it also prepares a prompt file. |
+
+Preview a request that includes a file. Inspect the generated `prompt.md` for sensitive content before sharing it.
+
+```bash
+counselors mkdir "Which comparison is wrong?" --context review.md --json
+```
+
+In v0.6.0, combining `run -f` with `--context` can give stdin tools extra content that file-based tools never see. For a consistent comparison, put all context directly in the prompt file and use `-f` alone. If that file already lives in a subdirectory of the output root, `run` reuses its directory and may overwrite previous reports.
+
+## Multi-round reviews
+
+Try two real rounds with the Ollama profile above. File-based agents receive references to up to eight previous reports. Native chat profiles receive bounded excerpts of up to eight successful responses.
+
+```bash
+counselors loop -t ollama-demo -f review.md --rounds 2 --json
+```
+
+For a repository review, list the presets and preview a bug hunt. The quoted argument is the focus of the review. Remove `--dry-run` when you are ready to run the preparation steps and review rounds.
+
+```bash
+counselors loop --list-presets
+counselors loop --preset bughunt "Check sorting and missing tests" --rounds 3 --tools codex-gpt-6.2-sol --dry-run
+```
+
+- **Presets.** `bughunt`, `contracts`, `invariants`, `regression`, and `security` default to three rounds. `hotspots` defaults to four. All six request strict read-only dispatch by default. You can also pass a YAML file path to `--preset`. Start with the [bughunt definition](assets/presets/bughunt.yml). The fields `name` and `description` are required, while `defaultRounds` and `defaultReadOnly` are optional.
+- **Preparation.** Presets and ordinary inline questions run discovery and prompt writing through the first selected tool. Use `--discovery-tool` to choose another profile. Without a preset, `-f`, piped input, or `--no-inline-enhancement` skips those steps. Every loop adds review guidelines.
+- **Stopping.** `--duration` is checked between rounds. The first round always starts, and an active round can exceed the duration. Set `--rounds` as well if you want a count limit. By default, the loop stops early when total words fall below 30% of the previous round. Set `--convergence-threshold 0` to disable this check.
+
+## Results and automation
+
+By default, each run gets a timestamped directory under `./agents/counselors/`. Use `--output-dir` to choose a dedicated base directory.
+
+| File | What to check |
+| --- | --- |
+| `run.json` | Tool IDs, statuses, durations, word counts, and paths. Loops also include `rounds` and `totalRounds`. |
+| `<profile>.md` and `<profile>.stderr` | The CLI’s stdout and diagnostics. Some CLIs include loading progress in stdout. |
+| `summary.md` | Single-run status and extracted headings. Counselors builds this locally without another model call. |
+| `round-N/` and `final-notes.md` | Each round has a prompt, tool reports, and `round-notes.md`. The final notes cover all rounds. |
+
+For scripts, request `--json` and check that **every expected ID** appears in `tools` with `status` equal to `success` and a nonempty response. Check each round separately in loops. A zero exit code can accompany failed reports, and strict filtering can omit profiles entirely.
 
 ## Configuration
 
-### Global config
+`counselors config` prints the global configuration from `$XDG_CONFIG_HOME/counselors/config.json`, normally `~/.config/counselors/config.json`. Defaults are a 900-second tool timeout, four parallel jobs, a 50 KiB context budget, and best-effort read-only mode. A profile can have its own timeout.
 
-`~/.config/counselors/config.json` (respects `XDG_CONFIG_HOME`)
+To limit parallelism for one project, save this as `.counselors.json` in the directory where you run Counselors.
 
-```jsonc
+```json
 {
-  "version": 1,
   "defaults": {
-    "timeout": 540,
-    "outputDir": "./agents/counselors",
-    "readOnly": "bestEffort",
-    "maxContextKb": 50,
-    "maxParallel": 4
-  },
-  "tools": {
-    "claude": {
-      "binary": "/usr/local/bin/claude",
-      "adapter": "claude",
-      "readOnly": { "level": "enforced" },
-      "extraFlags": ["--model", "opus"]
-    }
-  },
-  "groups": {
-    "smart": ["claude-opus", "codex-5.3-xhigh", "gemini-3-pro"],
-    "fast": ["codex-5.3-high", "gemini-3-flash"],
-    "opus-swarm": ["claude-opus", "claude-opus", "claude-opus"]
+    "maxParallel": 2,
+    "maxContextKb": 32
   }
 }
 ```
 
-### Running the same tool multiple times
+Project files can override defaults, including the output directory. They cannot define tools or groups or weaken the global read-only setting.
 
-If you want multiple independent responses from the same configured tool, just repeat it in `--tools` (or inside a group). Counselors will automatically fan it out as separate instances.
+- Set `"optIn": true` on a global profile to exclude it from implicit selection in `run`, `loop`, and `tools test`. You can still select it explicitly or through a group.
+- Without `--tools` or `--group`, an interactive terminal offers a picker when multiple profiles qualify. For scripts, select IDs explicitly. Repeating an ID within `--tools` requests multiple independent answers.
 
-```bash
-counselors run -t opus,opus,opus "Review this module for edge cases"
-```
+### Command reference
 
-### Project config
-
-Place a `.counselors.json` in your project root to override `defaults` per-project. Project configs cannot add or modify `tools` (security boundary).
-
-```jsonc
-{
-  "defaults": {
-    "outputDir": "./ai-output",
-    "readOnly": "enforced"
-  }
-}
-```
-
-## Read-only modes
-
-| Level | Behavior |
-|-------|----------|
-| `enforced` | Tool is sandboxed to read-only operations |
-| `bestEffort` | Tool is asked to avoid writes but may not guarantee it |
-| `none` | Tool has full read/write access |
-
-The `--read-only` flag on `run` controls the policy: `strict` only dispatches to tools with `enforced` support, `best-effort` uses whatever each tool supports, `off` disables read-only flags entirely. When omitted, falls back to the `readOnly` setting in your config defaults (which defaults to `bestEffort`).
-
-## Output structure
-
-Each run creates a directory under your configured output directory (`defaults.outputDir`, default `./agents/counselors`):
-
-```
-<outputDir>/{slug}/
-  prompt.md              # The dispatched prompt
-  run.json               # Manifest with status, timing, costs
-  summary.md             # Synthesized summary
-  {tool-id}.md           # Each tool's response
-  {tool-id}.stderr       # Each tool's stderr
-```
-
-If the `{slug}` directory already exists, counselors appends a timestamp suffix to avoid collisions.
-
-For multi-round runs (`loop`), each round gets its own subdirectory:
-
-```
-<outputDir>/{slug}/
-  round-1/
-    prompt.md
-    {tool-id}.md
-    {tool-id}.stderr
-    round-notes.md
-  round-2/
-    prompt.md              # augmented with prior round outputs
-    {tool-id}.md
-    round-notes.md
-  ...
-  final-notes.md           # combined notes across all rounds
-  run.json                 # manifest with rounds array
-```
-
-## Skill / slash command
-
-Install `/counselors` as a skill in Claude Code or other agents:
+Use the built-in help for the full list of flags and subcommands.
 
 ```bash
-# Print the skill template
-counselors skill
+counselors --help
+counselors run --help
+counselors loop --help
+counselors tools --help
+counselors groups --help
+```
 
-# Print full agent setup instructions
+| Task | Subcommands after `counselors` |
+| --- | --- |
+| Find installed CLIs and inspect settings | `tools discover`, `ls -v`, `config`, `doctor` |
+| Choose models and manage profiles | `tools models`, `tools add`, `tools add-local`, `tools rename`, `tools remove` |
+| Send a short test prompt | `tools test` followed by space-separated profile IDs |
+| Manage groups | `groups add`, `groups list`, `groups remove` |
+
+### Coding agent setup
+
+These commands print the setup guide and skill template. Adapt the template to your agent and preserve local edits when updating it.
+
+```bash
 counselors agent
+counselors skill
 ```
 
-The skill template provides a multi-phase workflow: gather context, select agents, choose dispatch mode (`run` vs `loop`), assemble prompt/focus, create prompt files via `counselors mkdir` when needed, dispatch, read results, and synthesize a combined answer.
+## Security and read-only behavior
 
-## How is this different from...?
+Run trusted executables in a trusted directory. A read-only agent can still read sensitive files or send data to a provider. Use an isolated checkout and remove secrets before reviewing unfamiliar code.
 
-Most parallel-agent tools ([Uzi](https://github.com/devflowinc/uzi), [FleetCode](https://github.com/built-by-as/FleetCode), [AI Fleet](https://github.com/nachoal/ai-fleet), [Superset](https://superset.sh)) are designed to parallelize _different tasks_ — each agent gets its own git worktree and works on a separate problem. They're throughput tools.
+| `--read-only` | Config value | Behavior during dispatch |
+| --- | --- | --- |
+| `best-effort` (default) | `bestEffort` | Request available restrictions and include tools with weaker guarantees. |
+| `strict` | `enforced` | Skip tools whose adapters report less than enforced protection. |
+| `off` | `none` | Omit optional read-only restrictions. The CLI’s own policies still apply. |
 
-Counselors does something different: it sends the _same prompt_ to multiple agents and collects their independent perspectives. It's a "council of advisors" pattern — you're not splitting work, you're getting second opinions.
+**Limits in v0.6.0**
 
-Other differences:
+- Claude, Codex, and Gemini report enforced protection. Grok and Amp deep mode report best effort. Antigravity uses session settings and can downgrade when it finds broader or unreadable permission settings.
+- Amp can report enforced protection even if its settings file is missing. Check `doctor` warnings. Custom profiles rely on the level you declare. Native local chat is marked enforced because it receives text.
+- A dry run previews commands before strict filtering. Loop discovery and prompt writing request restrictions but skip the normal eligibility check. Choose a trusted discovery profile or use a non-preset file loop to skip preparation.
+- The [child process environment](src/core/executor.ts) can include several providers’ API keys, even for custom and local tools. Unset unrelated credentials. Exclude run directories from version control and redact reports before sharing them.
 
-- **No git worktrees, no containers, no infrastructure.** Counselors just calls your locally installed CLIs and writes markdown files.
-- **Read-only by default.** Agents are sandboxed to read-only mode so they can review your code without modifying it.
-- **Built for agentic use.** The slash-command workflow lets your primary agent orchestrate the whole process — gather context, fan out, and synthesize — without you leaving your editor.
+## Troubleshooting
 
-## Examples
+| Symptom | What to check |
+| --- | --- |
+| Profile missing | Compare `counselors ls` with `counselors tools models`. A model catalog lists choices. Only saved profiles can run. |
+| Antigravity returns HTTP 429 | Check the signed-in account and quota with `agy usage`. Respect the retry or reset time. A catalog entry alone does not establish remaining capacity. |
+| No eligible tools | Check the effective permissions with `doctor`. A strict run containing only Grok will have no eligible tools. |
+| Login or model error | Verify the provider CLI directly. `doctor` checks configuration and executable availability. A real prompt tests access. |
+| Empty or unexpected answer | Check the individual Markdown and stderr files. For short, exact tasks use a prompt file with `run`. |
+| Local model fails | Check the runtime, available memory, and exact model ID. The `tools test` probe has a 30-second timeout, which may be too short for a cold start. |
 
-The real value shows up when models disagree. Here are cross-model disagreement tables from actual counselors runs, synthesized by the primary agent:
+### Updating and cleaning up
 
-**Topic: Tauri close-request handling** — _Claude Opus, Gemini Pro, Codex_
-
-> /counselors Review my plan for handling Tauri 2.x close-request events — is the CloseRequested API usage correct, are there known emit_to bugs, and should "Stop All" be per-window or global?
-
-| Topic | Claude Opus | Gemini Pro | Codex |
-|-------|-------------|------------|-------|
-| CloseRequested API | Says `set_prevent_default(true)` is correct for Tauri 2.x | Agrees plan is correct | Says plan is wrong — claims `api.prevent_close()` is needed |
-| `emit_to` reliability | Flags potential Tauri bug (#10182) where `emit_to` may broadcast anyway; wants fallback plan | Says raw `app.emit_to` may be needed if tauri-specta doesn't expose it | Says `emit_to` is correct |
-| "Stop All" semantics | Says keep it global (app-level menu = all processes) | No comment | Says command palette "stop all" is not ownership-aware |
-
----
-
-**Topic: Escape key / modal stacking** — _Codex, Gemini, Amp_
-
-> /counselors How should I implement escape-to-dismiss for stacked modals? Currently openModals is a Set and Escape closes everything. I want it to dismiss only the topmost modal.
-
-| Approach | Codex | Gemini | Amp |
-|----------|-------|--------|-----|
-| Stack location | Parallel `modalStack: string[]` alongside `openModals: Set` | Replace `openModals: Set` → `openModals: string[]` | Separate `escapeStack` + `escapeHandlers` alongside `openModals: Set` |
-| ESC dispatch | Each Modal keeps its own window listener but no-ops if not topmost | Same as Codex | One global dispatcher + handler registry; Modals don't add window listeners at all |
-| Complexity | Medium (add stack, check in Modal) | Low (swap Set→Array, check in Modal) | Higher (new escape stack, new hooks, new global dispatcher, store handler functions) |
-
----
-
-**Topic: Terminal drag-and-drop / image paste** — _Claude Opus, Gemini Pro, Codex_
-
-> /counselors What's the best approach for drag-and-drop files and image paste in my ghostty-web terminal? Is inline image rendering feasible on the Canvas/WASM renderer or should I just insert file paths?
-
-All 3 agents agreed on these key points:
-
-1. Drag-and-drop should insert shell-escaped file paths — this is the universal convention (Terminal.app, iTerm2, Kitty, Ghostty native all do it). Highest value, lowest effort. Do it first.
-2. Image paste should save to a temp file and insert the path — no terminal pastes raw image data. Show a toast to explain what happened.
-3. Do NOT build inline image rendering now — ghostty-web's Canvas renderer has no image rendering capability. Building an HTML overlay compositor would be 40-80 hours of work for low value in a dev tool.
-4. ghostty-web does NOT support image display despite native Ghostty supporting Kitty Graphics Protocol. The web/WASM build lacks the Metal/OpenGL rendering paths needed.
-
-| Topic | Claude Opus | Gemini Pro |
-|-------|-------------|------------|
-| Kitty rendering | "ghostty-web does NOT render images" | Suggests "rely on ghostty-web's built-in Kitty support" |
-
-The synthesizing agent's assessment: Claude Opus and Codex are correct — ghostty-web's CanvasRenderer draws text cells only. Gemini appears to conflate native Ghostty (which does support Kitty graphics) with ghostty-web (which doesn't have rendering paths for it).
-
----
-
-**Topic: Rust detection module refactor** — _Claude, Gemini, Codex_
-
-> /counselors The detection module is ~1200 lines in one file with boolean fields on DetectionContext. How should I refactor it — module directory, lazy file checks, rule engine? Also check for bugs in dedup and orchestration-skip logic.
-
-All 3 agents agreed:
-
-1. Split into `detection/` module directory — 1200-line file is the most immediate problem
-2. Replace `DetectionContext` boolean fields with a lazy/cached `file_exists()`
-3. The Laravel pattern (`LaravelPackages` sub-struct) is superior to Node.js's inline booleans
-4. Don't build a full rule engine/DSL — conditional logic varies too much
-
-Codex also found 2 bugs all agents acknowledged: dedup by name drops valid suggestions in polyglot repos, and Procfile orchestration skip is too broad.
-
----
-
-**Topic: ghostty-web 0.3.0 to 0.4.0 upgrade** — _Claude, Codex, Gemini_
-
-> /counselors Review my ghostty-web 0.3.0 → 0.4.0 upgrade plan. Key concerns: getLine() WASM bug, DSR response handling, isComposing guard for CJK, phase ordering, and renderer.metrics hack risk.
-
-| Question | Consensus |
-|----------|-----------|
-| `getLine()` bug fixed? | All agree: likely fixed — old broken WASM export completely removed |
-| DSR response coordination | All agree: strip CPR/DA from backend, keep kitty-only |
-| `patchInputHandler` | All agree: must add `isComposing` guard — CJK/IME will break without it |
-| Phase ordering | All agree: keep phases 4 and 5 separate, add a Phase 0 for compat checker |
-| `renderer.metrics` hack | All agree: high to extremely high risk of breakage in 0.4.0 |
-
-**Topic: Multi-round test gap hunting** — _`loop --preset test`_
-
-> counselors loop --preset test --scope src/auth/ --rounds 3
-
-Round 1 discovers the test landscape and finds initial gaps. Round 2 reads the round-1 reports and hunts for edge cases the first round missed. Round 3 goes deeper on anything still uncovered. Each agent independently builds on prior findings without repeating them.
-
-## Security
-
-- **Environment allowlisting**: Child processes only receive allowlisted environment variables (PATH, HOME, API keys, proxy settings, etc.) — no full `process.env` leak.
-- **Atomic config writes**: Config files are written atomically via temp+rename with `0o600` permissions.
-- **Tool name validation**: Tool IDs are validated against `[a-zA-Z0-9._-]` to prevent path traversal.
-- **No shell execution**: All child processes use `execFile`/`spawn` without `shell: true`.
-- **Project config isolation**: `.counselors.json` can only override `defaults`, never inject `tools`.
-
-## Development
+Inspect the installed version and preview an upgrade. To apply an update, repeat your chosen [installation method](#install) with the desired release or use the upgrade command without preview flags on a supported installation.
 
 ```bash
-npm install
-npm run build        # tsup → dist/cli.js
-npm run test         # vitest (unit + integration)
-npm run typecheck    # tsc --noEmit
-npm run lint         # biome check
+counselors upgrade --check
+counselors upgrade --dry-run
 ```
 
-Requires Node 20+. TypeScript with ESM, built with tsup, tested with vitest, linted with biome.
+**Use a dedicated output directory.** Cleanup considers the age of immediate subdirectories and does not verify that Counselors created them. Inspect the project’s `outputDir` and preview the candidates before deleting anything. The default age is one day.
 
-### Preparing release binaries on macOS
+```bash
+counselors cleanup --dry-run --older-than 7d
+```
 
-Use `npm run build:binaries` on macOS to build both Darwin and both Linux architectures. The default macOS build is ad hoc signed. Set `COUNSELORS_CODESIGN_IDENTITY` to a Developer ID Application identity to sign the Darwin executables with the hardened runtime and an Apple timestamp. Submit a ZIP of those final executables using `xcrun notarytool submit`. Verify that Apple returns `Accepted` before attaching the binaries and their SHA-256 checksums to the release.
+## Contributing
 
-## Known issues
+[Report an issue](https://github.com/luka2i/counselors/issues) with the Counselors version, OS, provider CLI version, and a minimal example. Remove credentials and private prompts. Include tests for behavior changes.
 
-- **Amp `deep` model uses Bash to read files.** The `deep` model (GPT-5.2 Codex) reads files via `Bash` rather than the `Read` tool. Because `Bash` is a write-capable tool, we cannot guarantee that deep mode will not modify files. A mandatory read-only instruction is injected into the prompt, but this is a best-effort safeguard. For safety-critical tasks, prefer `amp-smart`.
-- **Antigravity** applies its read permission to the current invocation using `agy --settings` (tested with 1.5.27). Unknown or broader grants in the shared settings lower the reported read-only level.
-- **Grok** uses a read-only sandbox and restricts its built-in tools when the read-only policy is active. Installed extensions can affect its capabilities, so strict dispatch skips it.
+From a checkout with Node.js 20+ and npm, build before running the integration tests.
+
+```bash
+npm ci
+npm run build
+npm run typecheck
+npm run lint
+npm test
+```
+
+The [release workflow](.github/workflows/release.yml) uses the [Bun build script](scripts/build-binaries.ts) for macOS and Linux. macOS builds use ad hoc signing by default. For distribution, set `COUNSELORS_CODESIGN_IDENTITY` to a Developer ID Application identity, submit a ZIP of the signed executables for Apple notarization, verify acceptance, and publish checksums for the final binaries.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE) © 2026 Aaron Francis and Counselors contributors.
