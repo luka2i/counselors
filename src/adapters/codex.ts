@@ -46,6 +46,7 @@ export class CodexAdapter extends BaseAdapter {
       args.push(...req.extraFlags);
     }
 
+    if (req.council) args.push('--ephemeral');
     if (req.synthesis) {
       for (const feature of ['shell_tool', 'unified_exec', 'apps', 'plugins']) {
         args.push('--disable', feature);

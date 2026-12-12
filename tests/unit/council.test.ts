@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest';
+import { getAdapter } from '../../src/adapters/index.js';
+import {
+  assignments,
+  councilPrompt,
+  finalInstructions,
+  parseBallot,
+  parseWeights,
+  tally,
+  voteInstructions,
+} from '../../src/core/council.js';
+import type { RunRequest } from '../../src/types.js';
+
+describe('blind council', () => {
+  it('balances every column without self votes for odd and even panels', () => {
+    for (let n = 3; n <= 12; n++) {
+      const ids = Array.from({ length: n }, (_, i) => `member-${i}`);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const jobs = assignments(ids);
+        expect(new Set(jobs.map((j) => j.judge))).toEqual(new Set(ids));
+        for (const { judge, order } of jobs) {
+          expect(order).toHaveLength(n - 1);
+          expect(new Set(order)).toEqual(
+            new Set(ids.filter((id) => id !== judge)),
+          );
+        }
+        for (let i = 0; i < n - 1; i++)
+          expect(new Set(jobs.map((j) => j.order[i]))).toEqual(new Set(ids));
+      }
+    }
+  });
+
+  it('serializes identical evidence regardless of neighbours, position and escaping', () => {
+    const members = ['apple', 'berry', 'cherry', 'date'];
+    const answers = new Map(
+      members.map((id, i) => [
+        id,
+        i === 0 ? 'short' : '@file 🐝\n"\\'.repeat(600),
+      ]),
+    );
+    const evidence = new Map<string, string>();
+    for (const { order } of assignments(members)) {
+      const { text, context } = councilPrompt(
+        voteInstructions(parseWeights()),
+        'Q'.repeat(5000),
+        order,
+        answers,
+        2048,
+      );
+      expect(context.usedBytes).toBe(Buffer.byteLength(text));
+      expect(context.usedBytes).toBeLessThanOrEqual(2048);
+      expect(context.questionTruncated).toBe(true);
+      expect(text).not.toMatch(/apple|berry|cherry|date|@|\uFFFD/);
+      const records = text
+        .split('\n')
+        .slice(-3)
+        .map((r) => JSON.parse(r));
+      for (const [i, id] of order.entries()) {
+        const { excerpt } = records[i];
+        expect(excerpt.length).toBeGreaterThan(0);
+        if (evidence.has(id)) expect(evidence.get(id)).toBe(excerpt);
+        evidence.set(id, excerpt);
+      }
+    }
+  });
+
+  it('fits the largest supported council at the minimum review budget', () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `author${i}`);
+    const rows = ids.map((author) => ({
+      author,
+      score: 98.52,
+      rank: 12,
+      firsts: 0.123,
+      count: 11,
+    }));
+    const answers = new Map(ids.map((id) => [id, '🐝'.repeat(800)]));
+    for (const instruction of [
+      finalInstructions(ids, rows),
+      voteInstructions(parseWeights(), true),
+    ]) {
+      const p = councilPrompt(
+        instruction,
+        'q'.repeat(9000),
+        ids,
+        answers,
+        2048,
+      );
+      expect(p.context.usedBytes).toBeLessThanOrEqual(2048);
+      expect(p.context.truncated).toEqual(ids);
+    }
+  });
+
+  const a = { id: 'A', scores: [10, 8, 6, 4], why: 'Evidence' };
+  const b = { ...a, id: 'B' };
+  const parse = (...votes: unknown[]) =>
+    parseBallot(JSON.stringify({ votes }), ['red', 'blue'], parseWeights());
+
+  it('validates the whole ballot and maps labels independently of response order', () => {
+    expect(parse(b, a)?.votes[0]).toMatchObject({ author: 'red', points: 780 });
+    for (const invalid of [
+      a,
+      { ...a, id: 'X' },
+      { ...a, extra: 1 },
+      { ...a, scores: [0, -1, 0, 0] },
+      { ...a, why: '' },
+      { ...a, why: 'x'.repeat(181) },
+      { ...a, scores: [1, 2, 3, 10.5] },
+      { ...a, scores: [1, 2, 3, '4'] },
+    ]) {
+      expect(parse(invalid, a)).toBeUndefined();
+    }
+    expect(parse(a)).toBeUndefined();
+    expect(parse(a, b, b)).toBeUndefined();
+    expect(parseBallot('invalid', [], [])).toBeUndefined();
+    expect(
+      parseBallot(
+        JSON.stringify({ votes: [a, b] }),
+        ['r', 'b'],
+        parseWeights(),
+        true,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('splits ties, keeps shared ranks and refuses incomplete votes', () => {
+    const ids = ['red', 'blue', 'green'];
+    const votes = assignments(ids).map(
+      ({ order }) =>
+        parseBallot(JSON.stringify({ votes: [a, b] }), order, parseWeights())!
+          .votes,
+    );
+    const rows = tally(ids, votes);
+    for (const row of rows)
+      expect(row).toMatchObject({ count: 2, rank: 1, firsts: 1, score: 78 });
+    expect(() => tally(ids, votes.slice(1))).toThrow(/Incomplete/);
+    expect(parseWeights('100,0,0,0')).toEqual([100, 0, 0, 0]);
+    for (const bad of ['1,2,3,4', '70,10,20', '30,-10,50,30'])
+      expect(() => parseWeights(bad)).toThrow();
+  });
+
+  it('uses council-only context restrictions with no authentication switches', () => {
+    const req: RunRequest = {
+      council: true,
+      synthesis: true,
+      cwd: '/tmp/isolated',
+      outputDir: '/out',
+      prompt: 'q',
+      promptFilePath: '/tmp/isolated/prompt.md',
+      toolId: 'judge',
+      timeout: 60,
+      readOnlyPolicy: 'bestEffort',
+    };
+    for (const [name, flag] of [
+      ['codex', '--ephemeral'],
+      ['claude', '--disable-slash-commands'],
+      ['grok', '--no-memory'],
+      ['antigravity', '--disable-slash-commands'],
+    ]) {
+      const adapter = getAdapter(name);
+      const { args } = adapter.buildInvocation(req);
+      expect(args).toContain(flag);
+      expect(args).not.toContain('--bare');
+      expect(args).not.toContain('--ignore-user-config');
+      expect(
+        adapter.buildInvocation({ ...req, synthesis: false, council: false })
+          .args,
+      ).not.toContain(flag);
+    }
+  });
+});

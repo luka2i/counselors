@@ -62,6 +62,7 @@ export class GrokAdapter extends ReviewAgent {
         'Write',
       );
     }
+    if (req.council) args.push('--no-memory');
     if (req.synthesis) {
       args.push(
         '--disable-web-search',

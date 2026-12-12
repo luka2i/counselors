@@ -61,6 +61,39 @@ export function reportRecord(
   return best;
 }
 
+// Only the current prompt and adapter-specific restrictions belong in this workspace.
+export function prepareReviewFiles(
+  cwd: string,
+  adapterId: string,
+  promptContent: string,
+) {
+  const promptFilePath = join(cwd, 'prompt.md');
+  writeFileSync(promptFilePath, promptContent, {
+    flag: 'wx',
+    mode: 0o600,
+  });
+  if (adapterId === 'amp') {
+    writeFileSync(
+      join(cwd, 'comparison.json'),
+      JSON.stringify({
+        'amp.tools.disable': ['*'],
+        'amp.mcpPermissions': [
+          { matches: { command: '*' }, action: 'reject' },
+          { matches: { url: '*' }, action: 'reject' },
+        ],
+      }),
+      { flag: 'wx', mode: 0o600 },
+    );
+  } else if (adapterId === 'gemini') {
+    writeFileSync(
+      join(cwd, 'comparison.toml'),
+      '[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n',
+      { flag: 'wx', mode: 0o600 },
+    );
+  }
+  return promptFilePath;
+}
+
 export function prepareComparison(
   toolId: string | undefined,
   config: Config,
@@ -187,30 +220,11 @@ export function prepareComparison(
         // Keep project files, previous reports and workspace instructions out
         // of the working directory. Only pass this invocation's own prompt.
         cwd = mkdtempSync(join(tmpdir(), 'counselors-comparison-'));
-        const promptFilePath = join(cwd, 'prompt.md');
-        writeFileSync(promptFilePath, promptContent, {
-          flag: 'wx',
-          mode: 0o600,
-        });
-        if (adapter.id === 'amp') {
-          writeFileSync(
-            join(cwd, 'comparison.json'),
-            JSON.stringify({
-              'amp.tools.disable': ['*'],
-              'amp.mcpPermissions': [
-                { matches: { command: '*' }, action: 'reject' },
-                { matches: { url: '*' }, action: 'reject' },
-              ],
-            }),
-            { flag: 'wx', mode: 0o600 },
-          );
-        } else if (adapter.id === 'gemini') {
-          writeFileSync(
-            join(cwd, 'comparison.toml'),
-            '[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n',
-            { flag: 'wx', mode: 0o600 },
-          );
-        }
+        const promptFilePath = prepareReviewFiles(
+          cwd,
+          adapter.id,
+          promptContent,
+        );
         const folder = join(outputDir, 'synthesis');
         mkdirSync(folder, { mode: 0o700 });
         process.stderr.write(

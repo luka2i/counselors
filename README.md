@@ -6,7 +6,7 @@
 
 **Send one question to several AI coding tools in parallel.** Counselors runs the CLIs you already use, saves each answer as Markdown, and records the status of every tool in JSON. Compare the answers yourself or let the tools refine their reviews over several rounds.
 
-[Install](#install) · [Quick start](#quick-start) · [Providers](#providers) · [Local models](#local-models) · [Multi-round reviews](#multi-round-reviews) · [Troubleshooting](#troubleshooting)
+[Install](#install) · [Quick start](#quick-start) · [Providers](#providers) · [Local models](#local-models) · [Multi-round reviews](#multi-round-reviews) · [Blind voting](#blind-voting) · [Troubleshooting](#troubleshooting)
 
 ## Why this fork?
 
@@ -18,7 +18,7 @@ This fork publishes its own [releases](https://github.com/luka2i/counselors/rele
 
 [Version 0.7.0](https://github.com/luka2i/counselors/releases/tag/v0.7.0) adds [Grok Build discovery and OpenCode support](#grok-build-and-opencode), plus [optional retries and pauses between rounds](#retries-and-round-delays). Existing Grok profiles keep their IDs. Retries and round delays are off by default.
 
-Version 0.8.0 adds [automatic model catalogs](#automatic-model-catalogs), [branch reviews](#review-committed-changes) and [optional comparisons](#opt-in-to-a-final-comparison). To test a checkout before its release, use `npm ci` and `npm run build` in the checkout, then substitute `node dist/cli.js` for `counselors` in the examples.
+[Version 0.8.0](https://github.com/luka2i/counselors/releases/tag/v0.8.0) adds [automatic model catalogs](#automatic-model-catalogs), [branch reviews](#review-committed-changes) and [optional comparisons](#opt-in-to-a-final-comparison). The 0.9.0 preview adds [blind voting](#blind-voting). To test a checkout before its release, use `npm ci` and `npm run build` in the checkout, then substitute `node dist/cli.js` for `counselors` in the examples.
 
 ## Install
 
@@ -268,7 +268,7 @@ counselors loop -t codex-gpt-6.2-sol -f review.md --rounds 3 --round-delay 30s -
 
 ### Can reviewers see who wrote each answer?
 
-The first round sends each reviewer the prompt without other reviewers’ answers. This does not isolate tools with access to shared files. In later `loop` rounds, filenames or inline labels identify the profiles behind earlier answers. The optional final reviewer also receives each excerpt with its profile ID. These labels are user-configured names and may differ from the underlying model IDs. Counselors asks for a comparison of the evidence. It does not collect ballots or count votes.
+The first round sends each reviewer the prompt without other reviewers’ answers. This does not isolate tools with access to shared files. In later `loop` rounds, filenames or inline labels identify the profiles behind earlier answers. The optional final reviewer also receives each excerpt with its profile ID. These labels are user-configured names and may differ from the underlying model IDs. `run` and `loop` ask for a comparison of the evidence. Only [`council`](#blind-voting) collects and counts votes.
 
 ### Opt in to a final comparison
 
@@ -286,6 +286,45 @@ counselors loop -t ollama-demo,studio-demo -f review.md --rounds 2 --synthesize 
 - The serialized prompt shares `maxContextKb` across reviewers with a maximum of 1 MiB. The profile timeout, read-only policy and retry settings apply. A timed loop may stop before another round to leave time for the comparison. It estimates the time needed from the last round and still skips comparison if the deadline has passed.
 - The terminal and Markdown summary show how many nonempty successful answers fit, which profiles were truncated or omitted, and how many bytes remain. In `run.json`, `synthesis.context` records `profiles`, `successfulResponses`, `omitted`, `budgetBytes`, `usedBytes` and `remainingBytes`. These byte counts cover the serialized comparison prompt, including instructions and JSON escaping. They do not measure provider tokens or quota. Skipped comparisons use zero bytes.
 - Check `synthesis.status` in `run.json` separately from `tools`. The `sources` and `truncated` arrays identify the excerpts used. The nested `report` records the extra invocation, output path and any available cost. A failed comparison leaves the original answers and local summary available.
+
+## Blind voting
+
+**0.9.0 preview.** Build this checkout first. Use `run` for a repository investigation and `council` for a self-contained question or a vote on saved answers. Plain `council` prints a plan and exits without calling models. Choose the [four-member review group](#compare-four-answers) or replace the group and profile names below with your own.
+
+| Four authors | New answers | Reuse answers with `--from` |
+| --- | ---: | ---: |
+| One blind judge scores and writes the final answer in one response (`--judge`) | 5 calls | 1 call |
+| Each author reviews the other three, then Counselors counts votes locally | 8 calls | 4 calls |
+| Peer voting with an additional final writer (`--synthesize`) | 9 calls | 5 calls |
+
+```bash
+node dist/cli.js council --group review -f review.md
+node dist/cli.js council --group review -f review.md --judge studio-demo
+node dist/cli.js council --group review -f review.md --synthesize codex-gpt-6.2-sol
+```
+
+**Review the recipients before approving.** Each judge gets the question and excerpts of the answers it scores. Hosted recipients can receive local answers and private code. Adding `--max-calls 9` to the third example authorizes up to nine CLI invocations. An insufficient budget stops the whole plan before any invocation. `--dry-run` always wins. The limit covers launches by Counselors. Provider-side tools, reasoning, internal retries and token usage vary by CLI.
+
+To avoid repeating a completed review, give `--from` the directory containing `run.json`, `prompt.md` and the successful `<profile>.md` files. Select the same authors explicitly. For example, set `RUN_DIR` to a single-round output directory and use a verified [local profile](#local-models) for a single combined review. This preview makes zero calls. Append `--max-calls 1` to launch it.
+
+```bash
+node dist/cli.js council --group review --from "$RUN_DIR" --judge studio-demo --json
+```
+
+### How voting works
+
+- Choose 3–12 distinct profiles for peer voting. Each judge gets one shuffled ballot with letters instead of profile IDs and never sees its own answer. Each answer occupies each position exactly once across judges. `--judge` accepts 2–12 authors and shuffles once. Use a separate judge to avoid scoring its own answer.
+- Each judge returns four integer scores from 0 to 10 and a short reason per answer. `--weights 40,25,20,15` sets the default percentages for correctness, completeness, reasoning and usefulness. Counselors ranks by weighted mean out of 100, then first-place votes. Tied favorites split a vote. Exact ties share a rank.
+- Peer synthesis receives a fresh ordering, excerpts and aggregate scores. It cannot alter the ranking. The local `summary.md` lists the results and evidence. `council.json` and `--json` reveal the ballot mappings to the operator. Keep these files private. Writing style, signatures and the question itself can still identify an author.
+- A missing answer or invalid ballot stops the vote without retries or a winner. If the final writer fails, the ranking survives. Check the exit code and `status`. Only `success` means every requested stage completed.
+
+### What reaches the provider?
+
+Counselors launches a separate CLI process for each request. It does not forward your host chat or copy your skills directory into the question. A provider CLI can load its own system instructions, project rules, skill descriptions, plugins, MCP tools and memory. Read-only settings govern actions and do not guarantee a small context.
+
+`council` skips the normal inline review template. Each invocation gets a fresh temporary working directory and the adapter's restricted comparison settings. Include the relevant facts or code in your question. Global settings and custom wrappers can still affect the request. For a repository review, run `run` first and use `--from` to vote on the results.
+
+Each serialized ballot or final writer prompt fits within the smaller of `maxContextKb` and 8 KiB. The minimum setting is 2 KiB. The question and each answer may be clipped for review. Check `context` in `council.json`. The original author prompts are sent in full. These byte limits cannot enforce a token budget.
 
 ## Results and automation
 

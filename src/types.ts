@@ -56,6 +56,7 @@ export type Config = z.infer<typeof ConfigSchema>;
 // ── Runtime types ──
 
 export interface RunRequest {
+  council?: boolean;
   synthesis?: boolean;
   prompt: string;
   promptFilePath: string;

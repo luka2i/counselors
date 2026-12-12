@@ -41,6 +41,8 @@ export class ClaudeAdapter extends BaseAdapter {
 
     if (req.synthesis) {
       args.push('--tools', '', '--strict-mcp-config');
+      if (req.council)
+        args.push('--disable-slash-commands', '--no-session-persistence');
       return {
         cmd: req.binary ?? 'claude',
         args,

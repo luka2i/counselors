@@ -74,6 +74,7 @@ export function expandDuplicateToolIds(
 // ── Tool resolution ──
 
 export interface ToolOpts {
+  distinctProfiles?: boolean;
   synthesize?: string;
   tools?: string;
   group?: string;
@@ -186,6 +187,8 @@ export async function resolveTools(
     !Object.hasOwn(config.tools, opts.synthesize)
   )
     throw new Error('Choose a configured profile for --synthesize.');
+  if (opts.distinctProfiles && new Set(toolIds).size !== toolIds.length)
+    throw new Error('Council members must be distinct profiles.');
   // Expand duplicates (e.g. --tools claude,claude,claude)
   const expanded = expandDuplicateToolIds(toolIds, config);
   toolIds = expanded.toolIds;

@@ -26,6 +26,7 @@ export interface ProgressEvent {
 }
 
 export interface DispatchOptions {
+  council?: boolean;
   synthesis?: boolean;
   retry?: RetryPolicy;
   deadlineMs?: number;
@@ -70,6 +71,7 @@ export async function dispatch(
       const toolTimeoutMs = toolTimeout * 1000;
 
       const req: RunRequest = {
+        ...(options.council ? { council: true } : {}),
         ...(options.synthesis ? { synthesis: true } : {}),
         prompt: toolConfig.inlinePriorOutputs
           ? (options.textOnlyPrompt ?? promptContent)
