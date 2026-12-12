@@ -14,6 +14,7 @@ export const AMP_DEEP_SETTINGS_FILE = join(
 
 // ── Default output ──
 
+export const RUN_MARKER = '.counselors-run';
 export const DEFAULT_OUTPUT_DIR = './agents/counselors';
 
 // ── Timeouts (seconds) ──

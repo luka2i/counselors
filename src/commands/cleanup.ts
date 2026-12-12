@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
 import type { Command } from 'commander';
 import {
   deleteCleanupCandidates,
@@ -66,11 +67,45 @@ export function registerCleanupCommand(program: Command): void {
 
         const baseDir = opts.outputDir || config.defaults.outputDir;
         const absBaseDir = resolve(cwd, baseDir);
+        if (
+          !opts.outputDir &&
+          absBaseDir !== resolve(cwd, globalConfig.defaults.outputDir)
+        ) {
+          throw new Error(
+            'Project configuration changes the cleanup directory. Pass --output-dir explicitly to select it.',
+          );
+        }
+        if (
+          !opts.outputDir &&
+          !isAbsolute(globalConfig.defaults.outputDir) &&
+          existsSync(absBaseDir) &&
+          realpathSync(absBaseDir) !== resolve(realpathSync(cwd), baseDir)
+        ) {
+          throw new Error(
+            'Cleanup path contains a symlink. Pass the real directory with --output-dir.',
+          );
+        }
         const cutoffMs = Date.now() - olderThanMs;
 
         const { baseExists, candidates, skippedSymlinks } =
           scanCleanupCandidates(absBaseDir, cutoffMs);
 
+        if (opts.json && !candidates.length) {
+          info(
+            JSON.stringify(
+              {
+                baseDir: absBaseDir,
+                olderThan: opts.olderThan,
+                ...(opts.dryRun
+                  ? { candidates: [] }
+                  : { deleted: [], failed: [] }),
+              },
+              null,
+              2,
+            ),
+          );
+          return;
+        }
         if (!baseExists) {
           info(`No output directory found at: ${absBaseDir}`);
           return;
@@ -144,6 +179,7 @@ export function registerCleanupCommand(program: Command): void {
         }
 
         const result = deleteCleanupCandidates(candidates);
+        if (result.failed.length > 0) process.exitCode = 1;
 
         if (opts.json) {
           info(
@@ -175,7 +211,6 @@ export function registerCleanupCommand(program: Command): void {
             for (const f of result.failed) {
               warn(`${f.path}: ${f.error}`);
             }
-            process.exitCode = 1;
           }
         }
       },

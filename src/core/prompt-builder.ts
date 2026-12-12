@@ -1,6 +1,6 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { MAX_SLUG_LENGTH } from '../constants.js';
+import { MAX_SLUG_LENGTH, RUN_MARKER } from '../constants.js';
 
 function secondsTimestamp(): number {
   return Math.floor(Date.now() / 1000);
@@ -40,22 +40,21 @@ export function generateSlugFromFile(filePath: string): string {
   return `${secondsTimestamp()}-${slugify(basename(filePath, '.md'))}`;
 }
 
-/**
- * Resolve output directory, appending timestamp if exists.
- */
+// Only mark directories created by this call. A user-supplied prompt
+// inside an existing directory must never make it eligible for cleanup.
 export function resolveOutputDir(baseDir: string, slug: string): string {
-  let outputDir = resolve(join(baseDir, slug));
+  mkdirSync(baseDir, { recursive: true });
+  let outputDir = resolve(baseDir, slug);
   try {
-    mkdirSync(outputDir, { recursive: false });
+    mkdirSync(outputDir, { mode: 0o700 });
   } catch (e: unknown) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST') {
-      outputDir = `${outputDir}-${Date.now()}`;
-      mkdirSync(outputDir, { recursive: true });
-    } else {
-      // Parent dirs may not exist yet
-      mkdirSync(outputDir, { recursive: true });
-    }
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    outputDir = mkdtempSync(`${outputDir}-`);
   }
+  writeFileSync(join(outputDir, RUN_MARKER), basename(outputDir), {
+    flag: 'wx',
+    mode: 0o600,
+  });
   return outputDir;
 }
 

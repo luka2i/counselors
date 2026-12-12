@@ -1,10 +1,20 @@
-import { existsSync, lstatSync, readdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { z } from 'zod';
+import { RUN_MARKER } from '../constants.js';
 
 export type CleanupCandidate = {
   name: string;
   path: string;
   mtimeMs: number;
+  dev: number;
+  ino: number;
 };
 
 const MS = 1;
@@ -60,6 +70,64 @@ export function parseDurationMs(input: string): number {
   return value * mult;
 }
 
+// Older releases did not mark their output. Require a matching generated
+// name, prompt and completed manifest before considering a legacy run.
+const legacyRun = z.object({
+  timestamp: z.iso.datetime(),
+  slug: z.string().regex(/^\d{10}-[a-z0-9][a-z0-9-]{0,39}$/),
+  prompt: z.string(),
+  promptSource: z.enum(['inline', 'file', 'stdin']),
+  readOnlyPolicy: z.enum(['enforced', 'bestEffort', 'none']),
+  tools: z
+    .array(
+      z.object({
+        toolId: z.string().min(1),
+        status: z.enum(['success', 'error', 'timeout', 'skipped']),
+        exitCode: z.number(),
+        outputFile: z.string(),
+      }),
+    )
+    .min(1),
+});
+
+function isRunDirectory(path: string): boolean {
+  const name = basename(path);
+  if (!/^\d{10}-[a-z0-9][a-zA-Z0-9-]*$/.test(name)) return false;
+  try {
+    const marker = join(path, RUN_MARKER);
+    const stat = lstatSync(marker, { throwIfNoEntry: false });
+    if (stat) {
+      return (
+        stat.isFile() &&
+        stat.size === name.length &&
+        readFileSync(marker, 'utf8') === name
+      );
+    }
+
+    const manifest = join(path, 'run.json');
+    const file = lstatSync(manifest);
+    if (
+      !file.isFile() ||
+      file.size > 1024 * 1024 ||
+      !lstatSync(join(path, 'prompt.md')).isFile()
+    ) {
+      return false;
+    }
+    const parsed = legacyRun.safeParse(
+      JSON.parse(readFileSync(manifest, 'utf8')),
+    );
+    if (!parsed.success) return false;
+    const slug = parsed.data.slug;
+    return (
+      name === slug ||
+      (name.startsWith(`${slug}-`) &&
+        /^\d{13}$/.test(name.slice(slug.length + 1)))
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function scanCleanupCandidates(
   baseDir: string,
   cutoffMs: number,
@@ -70,6 +138,10 @@ export function scanCleanupCandidates(
 } {
   if (!existsSync(baseDir)) {
     return { baseExists: false, candidates: [], skippedSymlinks: [] };
+  }
+
+  if (!lstatSync(baseDir).isDirectory()) {
+    throw new Error('Cleanup requires a directory, not a symlink or file.');
   }
 
   const skippedSymlinks: string[] = [];
@@ -91,8 +163,14 @@ export function scanCleanupCandidates(
 
     if (!st.isDirectory()) continue;
 
-    if (st.mtimeMs < cutoffMs) {
-      candidates.push({ name, path: fullPath, mtimeMs: st.mtimeMs });
+    if (st.mtimeMs < cutoffMs && isRunDirectory(fullPath)) {
+      candidates.push({
+        name,
+        path: fullPath,
+        mtimeMs: st.mtimeMs,
+        dev: st.dev,
+        ino: st.ino,
+      });
     }
   }
 
@@ -109,7 +187,19 @@ export function deleteCleanupCandidates(candidates: CleanupCandidate[]): {
 
   for (const c of candidates) {
     try {
-      rmSync(c.path, { recursive: true, force: true });
+      // The directory or its metadata may have changed during confirmation.
+      const stat = lstatSync(c.path);
+      if (
+        !lstatSync(dirname(c.path)).isDirectory() ||
+        !stat.isDirectory() ||
+        stat.dev !== c.dev ||
+        stat.ino !== c.ino ||
+        stat.mtimeMs !== c.mtimeMs ||
+        !isRunDirectory(c.path)
+      ) {
+        throw new Error('Run changed after scanning. Preview cleanup again.');
+      }
+      rmSync(c.path, { recursive: true });
       deleted.push(c.path);
     } catch (e) {
       failed.push({
