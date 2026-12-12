@@ -3,7 +3,9 @@ import type { Command } from 'commander';
 import { getExecutionBoilerplate } from '../core/boilerplate.js';
 import { parseDurationMs } from '../core/cleanup.js';
 import { stricterReadOnly } from '../core/config.js';
+import { reviewContext } from '../core/context.js';
 import { safeWriteFile } from '../core/fs-utils.js';
+import { describeBranch } from '../core/git-diff.js';
 import { runLoop } from '../core/loop.js';
 import { generateSlug } from '../core/prompt-builder.js';
 import { writePrompt } from '../core/prompt-writer.js';
@@ -54,6 +56,11 @@ export function registerLoopCommand(program: Command): void {
       '--context <paths>',
       'Gather context from paths (comma-separated, or "." for git diff)',
     )
+    .option('--diff <mode>', 'Include a working or branch diff')
+    .option(
+      '--base <ref>',
+      'Compare committed changes since the merge base with this local ref (--diff branch)',
+    )
     .option(
       '--retries <count>',
       'Retry transient failures up to 3 times per tool (default: 0)',
@@ -96,6 +103,8 @@ export function registerLoopCommand(program: Command): void {
         tools?: string;
         group?: string;
         context?: string;
+        diff?: string;
+        base?: string;
         readOnly?: string;
         retries?: string;
         retryDelay?: string;
@@ -214,6 +223,8 @@ export function registerLoopCommand(program: Command): void {
 
       const toolIds = eligibleToolIds(config, resolved.toolIds, readOnlyPolicy);
 
+      // Attach context after any prompt-writing phase so it cannot be lost.
+      const review = reviewContext(cwd, opts, config.defaults.maxContextKb);
       // Resolve prompt
       let promptContent: string;
       let promptSource: 'inline' | 'file' | 'stdin';
@@ -315,7 +326,6 @@ export function registerLoopCommand(program: Command): void {
           promptArg,
           {
             file: opts.file,
-            context: opts.context,
             enrichStdinPrompt: false,
           },
           cwd,
@@ -392,6 +402,7 @@ export function registerLoopCommand(program: Command): void {
         }
       }
 
+      if (review.text) promptContent += `\n\n## Context\n\n${review.text}`;
       // Always include execution boilerplate regardless of prompt source.
       promptContent = withExecutionBoilerplate(promptContent);
 
@@ -410,6 +421,7 @@ export function registerLoopCommand(program: Command): void {
           cwd,
         );
         info(formatDryRun(invocations));
+        if (review.branchDiff) info(describeBranch(review.branchDiff));
         if (retry.retries)
           info(
             `  Retries: ${retry.retries}, initial delay: ${retry.delayMs}ms`,
@@ -482,7 +494,11 @@ export function registerLoopCommand(program: Command): void {
         const allReports = loopResult.rounds.flatMap((r) => r.tools);
 
         // Write final cross-round notes
-        const finalNotes = synthesizeFinal(loopResult.rounds, outputDir);
+        const finalNotes = synthesizeFinal(
+          loopResult.rounds,
+          outputDir,
+          review.branchDiff,
+        );
         safeWriteFile(resolve(outputDir, 'final-notes.md'), finalNotes);
 
         // Build manifest
@@ -492,6 +508,7 @@ export function registerLoopCommand(program: Command): void {
           prompt: promptLabel,
           promptSource,
           readOnlyPolicy,
+          branchDiff: review.branchDiff,
           tools: allReports,
           rounds: loopResult.rounds,
           totalRounds: loopResult.rounds.length,

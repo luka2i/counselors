@@ -162,7 +162,16 @@ export interface RoundManifest {
 
 // ── Run manifest ──
 
+export interface BranchDiff {
+  base: string;
+  baseCommit: string;
+  mergeBase: string;
+  head: string;
+  truncated: boolean;
+}
+
 export interface RunManifest {
+  branchDiff?: BranchDiff;
   timestamp: string;
   slug: string;
   prompt: string;

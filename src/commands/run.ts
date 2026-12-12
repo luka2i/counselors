@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import type { Command } from 'commander';
 import { dispatch } from '../core/dispatcher.js';
 import { safeWriteFile } from '../core/fs-utils.js';
+import { describeBranch } from '../core/git-diff.js';
 import { generateSlug } from '../core/prompt-builder.js';
 import { eligibleToolIds } from '../core/read-only.js';
 import { synthesize } from '../core/synthesis.js';
@@ -33,6 +34,11 @@ export function registerRunCommand(program: Command): void {
       '--context <paths>',
       'Gather context from paths (comma-separated, or "." for git diff)',
     )
+    .option('--diff <mode>', 'Include a working or branch diff')
+    .option(
+      '--base <ref>',
+      'Compare committed changes since the merge base with this local ref (--diff branch)',
+    )
     .option(
       '--retries <count>',
       'Retry transient failures up to 3 times per tool (default: 0)',
@@ -53,6 +59,8 @@ export function registerRunCommand(program: Command): void {
           tools?: string;
           group?: string;
           context?: string;
+          diff?: string;
+          base?: string;
           readOnly?: string;
           retries?: string;
           retryDelay?: string;
@@ -98,6 +106,7 @@ export function registerRunCommand(program: Command): void {
             cwd,
           );
           info(formatDryRun(invocations));
+          if (prompt.branchDiff) info(describeBranch(prompt.branchDiff));
           if (retry.retries)
             info(
               `  Retries: ${retry.retries}, initial delay: ${retry.delayMs}ms`,
@@ -149,6 +158,7 @@ export function registerRunCommand(program: Command): void {
           prompt: promptLabel,
           promptSource,
           readOnlyPolicy,
+          branchDiff: prompt.branchDiff,
           tools: reports,
         };
 

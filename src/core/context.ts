@@ -1,14 +1,16 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DEFAULT_MAX_CONTEXT_KB } from '../constants.js';
+import type { BranchDiff } from '../types.js';
 import { debug } from '../ui/logger.js';
+import { describeBranch, readDiff, resolveBranch } from './git-diff.js';
 
 /** Return a fence delimiter that doesn't conflict with the content. */
 function safeFence(content: string): string {
-  let fence = '```';
-  while (content.includes(fence)) fence += '`';
-  return fence;
+  let longest = 2;
+  for (const [ticks] of content.matchAll(/`+/g))
+    longest = Math.max(longest, ticks.length);
+  return '`'.repeat(longest + 1);
 }
 
 /** Truncate a string to at most maxBytes of valid UTF-8 without splitting multi-byte characters. */
@@ -34,6 +36,35 @@ export function truncateUtf8(str: string, maxBytes: number): string {
   return buf.subarray(0, end).toString('utf-8');
 }
 
+export interface ContextOptions {
+  context?: string;
+  diff?: string;
+  base?: string;
+}
+
+export function reviewContext(
+  cwd: string,
+  opts: ContextOptions,
+  maxKb: number,
+): { text?: string; branchDiff?: BranchDiff } {
+  if (
+    opts.diff !== undefined &&
+    opts.diff !== 'working' &&
+    opts.diff !== 'branch'
+  )
+    throw new Error('--diff must be working or branch.');
+  if (opts.base !== undefined && opts.diff !== 'branch')
+    throw new Error('--base requires --diff branch.');
+  if (opts.diff === 'branch' && !opts.base)
+    throw new Error('--diff branch requires an explicit --base.');
+  if (!opts.context && !opts.diff) return {};
+  const paths =
+    opts.context && opts.context !== '.' ? opts.context.split(',') : [];
+  const branchDiff = opts.base ? resolveBranch(cwd, opts.base) : undefined;
+  const text = gatherContext(cwd, paths, maxKb, branchDiff);
+  return { text, branchDiff };
+}
+
 /**
  * Gather context from git diff and specified files.
  */
@@ -41,10 +72,11 @@ export function gatherContext(
   cwd: string,
   paths: string[],
   maxKb: number = DEFAULT_MAX_CONTEXT_KB,
+  branch?: BranchDiff,
 ): string {
   const parts: string[] = [];
   let totalBytes = 0;
-  const maxBytes = maxKb * 1024;
+  const maxBytes = Math.max(0, Math.floor(Math.min(maxKb, 10 * 1024) * 1024));
 
   // Read specified files first (user-requested content gets priority)
   if (paths.length > 0) {
@@ -75,65 +107,23 @@ export function gatherContext(
     }
   }
 
-  // Git diff (staged + unstaged) — added after files, truncated if over budget
-  if (totalBytes < maxBytes) {
-    const diff = getGitDiff(cwd);
+  const remaining = maxBytes - totalBytes;
+  if (branch && remaining <= 0)
+    throw new Error(
+      'No context budget left for the branch diff. Reduce --context files or increase maxContextKb.',
+    );
+  if (remaining > 0) {
+    const diff = readDiff(cwd, remaining, branch);
     if (diff) {
-      const diffBytes = Buffer.byteLength(diff);
-      if (totalBytes + diffBytes <= maxBytes) {
-        const fence = safeFence(diff);
-        parts.push(
-          '### Recent Changes (Git Diff)',
-          '',
-          `${fence}diff`,
-          diff,
-          fence,
-          '',
-        );
-        totalBytes += diffBytes;
-      } else {
-        const remaining = maxBytes - totalBytes;
-        const truncated = truncateUtf8(diff, remaining);
-        const fence = safeFence(truncated);
-        parts.push(
-          '### Recent Changes (Git Diff) [truncated]',
-          '',
-          `${fence}diff`,
-          truncated,
-          fence,
-          '',
-        );
-        totalBytes = maxBytes;
-      }
+      const truncated = Buffer.byteLength(diff) > remaining;
+      const body = truncated ? truncateUtf8(diff, remaining) : diff;
+      const fence = safeFence(body);
+      if (branch) branch.truncated = truncated;
+      const heading = branch
+        ? describeBranch(branch)
+        : `Recent Changes (Git Diff)${truncated ? ' [truncated]' : ''}`;
+      parts.push(`### ${heading}`, '', `${fence}diff`, body, fence, '');
     }
   }
-
   return parts.join('\n');
-}
-
-function getGitDiff(cwd: string): string | null {
-  try {
-    const staged = execFileSync('git', ['diff', '--staged'], {
-      cwd,
-      encoding: 'utf-8',
-      timeout: 10_000,
-      maxBuffer: 10 * 1024 * 1024,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    }).trim();
-
-    const unstaged = execFileSync('git', ['diff'], {
-      cwd,
-      encoding: 'utf-8',
-      timeout: 10_000,
-      maxBuffer: 10 * 1024 * 1024,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    }).trim();
-
-    const parts = [];
-    if (staged) parts.push(staged);
-    if (unstaged) parts.push(unstaged);
-    return parts.length > 0 ? parts.join('\n') : null;
-  } catch {
-    return null;
-  }
 }

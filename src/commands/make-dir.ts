@@ -1,6 +1,7 @@
 import type { Command } from 'commander';
 import { loadConfig, loadProjectConfig, mergeConfigs } from '../core/config.js';
-import { gatherContext } from '../core/context.js';
+import { reviewContext } from '../core/context.js';
+import { describeBranch } from '../core/git-diff.js';
 import {
   buildPrompt,
   generateSlug,
@@ -20,6 +21,11 @@ export function registerMakeDirCommand(program: Command): void {
       '--context <paths>',
       'Gather context from paths (comma-separated, or "." for git diff)',
     )
+    .option('--diff <mode>', 'Include a working or branch diff')
+    .option(
+      '--base <ref>',
+      'Compare committed changes since the merge base with this local ref (--diff branch)',
+    )
     .option('-o, --output-dir <dir>', 'Base output directory')
     .option(
       '--json',
@@ -31,6 +37,8 @@ export function registerMakeDirCommand(program: Command): void {
         opts: {
           file?: string;
           context?: string;
+          diff?: string;
+          base?: string;
           outputDir?: string;
           json?: boolean;
         },
@@ -56,21 +64,22 @@ export function registerMakeDirCommand(program: Command): void {
 
           const stdinContent = Buffer.concat(chunks).toString('utf-8').trim();
           if (stdinContent) {
-            const context = opts.context
-              ? gatherContext(
-                  cwd,
-                  opts.context === '.' ? [] : opts.context.split(','),
-                  config.defaults.maxContextKb,
-                )
-              : undefined;
+            const review = reviewContext(
+              cwd,
+              opts,
+              config.defaults.maxContextKb,
+            );
             prompt = {
-              promptContent: buildPrompt(stdinContent, context),
+              branchDiff: review.branchDiff,
+              promptContent: buildPrompt(stdinContent, review.text),
               promptSource: 'stdin' as const,
               slug: generateSlug(stdinContent),
             };
           }
         }
 
+        if (!prompt && (opts.diff !== undefined || opts.base !== undefined))
+          throw new Error('Supply a prompt when requesting a diff.');
         if (!prompt) {
           const slug = generateSlug('manual-prompt');
           const baseDir = opts.outputDir || config.defaults.outputDir;
@@ -115,6 +124,7 @@ export function registerMakeDirCommand(program: Command): void {
                 promptFilePath,
                 slug,
                 promptSource: prompt.promptSource,
+                branchDiff: prompt.branchDiff,
               },
               null,
               2,
@@ -124,6 +134,7 @@ export function registerMakeDirCommand(program: Command): void {
         }
 
         info(`Output directory: ${outputDir}`);
+        if (prompt.branchDiff) info(describeBranch(prompt.branchDiff));
         info(`Prompt file: ${promptFilePath}`);
         info(`Slug: ${slug}`);
       },

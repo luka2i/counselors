@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Review committed work with `--diff branch --base origin/main` in `run`, `loop` and `mkdir`. Preserve explicit context through loop prompt preparation. Inspired by [jim-at-jibba’s branch comparison](https://github.com/jim-at-jibba/counselors/blob/3d7ff75/src/core/context.ts).
+
 - Refresh model catalogs for all seven built-in adapters and both local runtimes when listing or selecting models. Check the source and timestamp with `tools models --details`, force a check with `--refresh`, or read saved presets with `--offline`.
 - Choose an installed Ollama or LM Studio model interactively with `tools add-local`. The existing explicit model argument still works in scripts.
 

@@ -7,7 +7,7 @@ import {
   loadProjectConfig,
   mergeConfigs,
 } from '../core/config.js';
-import { gatherContext } from '../core/context.js';
+import { type ContextOptions, reviewContext } from '../core/context.js';
 import { safeWriteFile } from '../core/fs-utils.js';
 import {
   buildPrompt,
@@ -15,7 +15,7 @@ import {
   generateSlugFromFile,
   resolveOutputDir,
 } from '../core/prompt-builder.js';
-import type { Config, ReadOnlyLevel } from '../types.js';
+import type { BranchDiff, Config, ReadOnlyLevel } from '../types.js';
 import { error } from '../ui/logger.js';
 import { selectRunTools } from '../ui/prompts.js';
 
@@ -222,13 +222,13 @@ export function resolveReadOnlyPolicy(
 
 // ── Prompt resolution ──
 
-export interface PromptOpts {
+export interface PromptOpts extends ContextOptions {
   file?: string;
-  context?: string;
   enrichStdinPrompt?: boolean;
 }
 
 export interface ResolvedPrompt {
+  branchDiff?: BranchDiff;
   promptContent: string;
   promptSource: 'inline' | 'file' | 'stdin';
   slug: string;
@@ -240,6 +240,11 @@ export async function resolvePrompt(
   cwd: string,
   config: Config,
 ): Promise<ResolvedPrompt | null> {
+  const { text: context, branchDiff } = reviewContext(
+    cwd,
+    opts,
+    config.defaults.maxContextKb,
+  );
   if (opts.file) {
     const filePath = resolve(cwd, opts.file);
     let promptContent: string;
@@ -250,15 +255,9 @@ export async function resolvePrompt(
       process.exitCode = 1;
       return null;
     }
-    if (opts.context) {
-      const context = gatherContext(
-        cwd,
-        opts.context === '.' ? [] : opts.context.split(','),
-        config.defaults.maxContextKb,
-      );
-      if (context) promptContent = `${promptContent}\n\n${context}`;
-    }
+    if (context) promptContent = `${promptContent}\n\n${context}`;
     return {
+      branchDiff,
       promptContent,
       promptSource: 'file',
       slug: generateSlugFromFile(filePath),
@@ -266,14 +265,8 @@ export async function resolvePrompt(
   }
 
   if (promptArg) {
-    const context = opts.context
-      ? gatherContext(
-          cwd,
-          opts.context === '.' ? [] : opts.context.split(','),
-          config.defaults.maxContextKb,
-        )
-      : undefined;
     return {
+      branchDiff,
       promptContent: buildPrompt(promptArg, context),
       promptSource: 'inline',
       slug: generateSlug(promptArg),
@@ -300,16 +293,9 @@ export async function resolvePrompt(
     return null;
   }
 
-  const context = opts.context
-    ? gatherContext(
-        cwd,
-        opts.context === '.' ? [] : opts.context.split(','),
-        config.defaults.maxContextKb,
-      )
-    : undefined;
-
   const enrichStdinPrompt = opts.enrichStdinPrompt ?? true;
   return {
+    branchDiff,
     promptContent: enrichStdinPrompt
       ? buildPrompt(stdinContent, context)
       : context
@@ -328,7 +314,7 @@ export interface OutputDirResult {
 }
 
 export function createOutputDir(
-  opts: { file?: string; outputDir?: string; context?: string },
+  opts: { file?: string; outputDir?: string; context?: string; diff?: string },
   slug: string,
   promptContent: string,
   cwd: string,
@@ -338,7 +324,7 @@ export function createOutputDir(
 
   // A combined prompt needs its own file, even when the input already
   // lives in a run directory. Never append context to the source file.
-  if (opts.file && !opts.context) {
+  if (opts.file && !opts.context && !opts.diff) {
     const absFile = resolve(cwd, opts.file);
     const fileDir = dirname(absFile);
     const resolvedBase = resolve(cwd, baseDir);

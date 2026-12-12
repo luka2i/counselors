@@ -1,5 +1,6 @@
 import { isAbsolute } from 'node:path';
 import ora, { type Ora } from 'ora';
+import { describeBranch } from '../core/git-diff.js';
 import type {
   DiscoveryResult,
   DoctorCheck,
@@ -135,6 +136,7 @@ export function formatRunSummary(manifest: RunManifest): string {
 
   const lines: string[] = ['', `Run complete: ${manifest.slug}`, ''];
 
+  if (manifest.branchDiff) lines.push(describeBranch(manifest.branchDiff), '');
   for (const r of manifest.tools) {
     const icon =
       r.status === 'success' ? '✓' : r.status === 'timeout' ? '⏱' : '✗';
@@ -164,6 +166,7 @@ function formatMultiRoundSummary(manifest: RunManifest): string {
     '',
   ];
 
+  if (manifest.branchDiff) lines.push(describeBranch(manifest.branchDiff), '');
   for (const round of manifest.rounds!) {
     lines.push(`  Round ${round.round}:`);
     for (const r of round.tools) {

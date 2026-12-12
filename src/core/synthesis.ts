@@ -1,7 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sanitizeId } from '../constants.js';
-import type { RoundManifest, RunManifest, ToolReport } from '../types.js';
+import type {
+  BranchDiff,
+  RoundManifest,
+  RunManifest,
+  ToolReport,
+} from '../types.js';
+import { describeBranch } from './git-diff.js';
 
 /**
  * Build a heuristic markdown summary from run results: status table,
@@ -18,6 +24,7 @@ export function synthesize(manifest: RunManifest, outputDir: string): string {
     '',
   ];
 
+  if (manifest.branchDiff) parts.push(describeBranch(manifest.branchDiff), '');
   // Per-tool summaries
   parts.push('## Results', '');
 
@@ -84,6 +91,7 @@ export function synthesize(manifest: RunManifest, outputDir: string): string {
 export function synthesizeFinal(
   rounds: RoundManifest[],
   outputDir: string,
+  branchDiff?: BranchDiff,
 ): string {
   const parts: string[] = [
     '# Final Notes',
@@ -92,6 +100,7 @@ export function synthesizeFinal(
     '',
   ];
 
+  if (branchDiff) parts.push(describeBranch(branchDiff), '');
   for (const round of rounds) {
     const roundDir = join(outputDir, `round-${round.round}`);
     parts.push(`## Round ${round.round}`);

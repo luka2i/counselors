@@ -212,6 +212,19 @@ counselors mkdir "Which comparison is wrong?" --context review.md --json
 
 Since v0.6.1, `-f` with `--context` writes the combined prompt into a fresh run directory. File and stdin tools receive the same context. With v0.6.0, put the context in the file yourself and use `-f` alone. Using `-f` alone inside an existing output subdirectory can overwrite previous reports.
 
+### Review committed changes in the v0.8.0 preview
+
+On a feature branch, select a local base ref such as `origin/main`. Preview the prompt without contacting a model. The second example shows the planned invocation for a configured profile.
+
+```bash
+node dist/cli.js mkdir "Review the committed changes" --diff branch --base origin/main --json
+node dist/cli.js run "Review the committed changes" -t codex-gpt-6.2-sol --diff branch --base origin/main --dry-run
+```
+
+- `run`, `loop` and `mkdir` compare the merge base with the current HEAD. The patch excludes pending edits and changes unique to the base. Counselors uses local refs without fetching or switching branches. An empty comparison or unresolved base stops the command before dispatch.
+- The prompt and reports show the base, resolved commits and any truncation. JSON includes `branchDiff`. Explicit `--context` files still come from disk and take priority within the context budget. The diff sets what Counselors includes in the prompt. An agent with repository access can still inspect the working directory.
+- `--diff working` is equivalent to `--context .`. A clean working tree never triggers an implicit branch review. Drop `--dry-run` to dispatch.
+
 ## Multi-round reviews
 
 Try two real rounds with the Ollama profile above. File-based agents receive references to up to eight previous reports. Native chat profiles receive bounded excerpts of up to eight successful responses.
