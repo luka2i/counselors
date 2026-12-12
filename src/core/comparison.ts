@@ -10,6 +10,7 @@ import type {
   SynthesisReport,
 } from '../types.js';
 import { warn } from '../ui/logger.js';
+import { formatComparisonDetails } from '../ui/output.js';
 import { stricterReadOnly } from './config.js';
 import { truncateUtf8 } from './context.js';
 import { dispatch } from './dispatcher.js';
@@ -90,7 +91,11 @@ export function prepareComparison(
     clear: () => records.clear(),
     capture: (id: string, text: string) => {
       const body = text.trim();
-      if (!body || available <= 0) return;
+      if (!body) return;
+      if (available <= 0) {
+        records.set(id, { text: '', clipped: true, size: 0 });
+        return;
+      }
       // Keep at most one prompt's worth of text in memory. Short answers
       // leave their spare bytes for longer ones, regardless of arrival order.
       records.set(id, {
@@ -143,7 +148,23 @@ export function prepareComparison(
           lines.push(line);
         }
       }
-      const meta = { toolId, sources, truncated, readOnlyPolicy: policy };
+      // Count the actual serialized UTF-8 prompt, including instruction,
+      // separators and escaped JSON. A skipped comparison has no prompt.
+      const context = {
+        profiles: toolIds.length,
+        successfulResponses: ordered.length,
+        omitted: ordered.filter((id) => !serialized.has(id)),
+        budgetBytes: bytes,
+        usedBytes: 0,
+        remainingBytes: bytes,
+      };
+      const meta = {
+        toolId,
+        sources,
+        truncated,
+        readOnlyPolicy: policy,
+        context,
+      };
       if (aborted || shutdown.signal.aborted || Date.now() >= deadlineMs)
         return {
           ...meta,
@@ -158,6 +179,8 @@ export function prepareComparison(
             'Fewer than two nonempty responses fit the comparison budget.',
         };
       const promptContent = `${instruction}\n\n${lines.join('\n')}`;
+      context.usedBytes = Buffer.byteLength(promptContent);
+      context.remainingBytes = bytes - context.usedBytes;
       let cwd: string | undefined;
       let phase = 'prepare the temporary workspace';
       try {
@@ -213,6 +236,7 @@ export function prepareComparison(
           return {
             ...meta,
             status: 'skipped',
+            context: { ...context, usedBytes: 0, remainingBytes: bytes },
             reason: 'Review interrupted or duration exhausted before launch.',
           };
         }
@@ -286,6 +310,6 @@ export async function saveReview(
       : (result.reason ?? 'See `run.json` for details.');
   safeWriteFile(
     summaryPath,
-    `${summary}\n## Final comparison\n\n${result.toolId} — ${result.status}. ${link}\n`,
+    `${summary}\n## Final comparison\n\n${result.toolId} — ${result.status}. ${link}\n\n${formatComparisonDetails(result)}\n`,
   );
 }

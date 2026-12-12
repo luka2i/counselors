@@ -27,6 +27,12 @@ The existing Markdown summary remains local. With `--synthesize <profile>`, the 
 - Apply the requested read-only policy, timeout and cost controls. Keep original responses and summary available if synthesis fails. Record the extra call separately.
 - Test missing, failed, conflicting, oversized and instruction-like responses. Skip the extra request if fewer than two responses fit the budget.
 
+## Release diagnostics
+
+- `tools models --changes` compares IDs across successful snapshots of the same source.
+- `doctor --group <name>` checks configured models without altering those snapshots.
+- Final comparison reports show how many responses fit and which ones were shortened, with the exact remaining byte budget.
+
 ## Later candidates
 
 Evaluate GitHub Copilot CLI first, then a text-only OpenAI-compatible endpoint with an OpenRouter profile, then Kiro CLI. Each needs explicit permission tests, a narrow credential policy and a tested model-listing path. Keep provider additions separate from changes to review scope.

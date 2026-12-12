@@ -183,6 +183,14 @@ export interface BranchDiff {
 }
 
 export interface SynthesisReport {
+  context: {
+    profiles: number;
+    successfulResponses: number;
+    omitted: string[];
+    budgetBytes: number;
+    usedBytes: number;
+    remainingBytes: number;
+  };
   readOnlyPolicy: ReadOnlyLevel;
   toolId: string;
   sources: string[];

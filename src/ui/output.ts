@@ -5,6 +5,7 @@ import type {
   DiscoveryResult,
   DoctorCheck,
   RunManifest,
+  SynthesisReport,
   TestResult,
 } from '../types.js';
 
@@ -129,6 +130,26 @@ export function formatTestResults(results: TestResult[]): string {
   return lines.join('\n');
 }
 
+export function formatComparisonDetails(comparison: SynthesisReport): string {
+  const { sources, truncated, context, status } = comparison;
+  const {
+    profiles,
+    successfulResponses,
+    omitted,
+    budgetBytes,
+    usedBytes,
+    remainingBytes,
+  } = context;
+  const label =
+    status === 'skipped' ? 'Excerpts that fit' : 'Excerpts prepared';
+  return [
+    `${label}: ${sources.length} of ${successfulResponses} nonempty successful responses (${profiles} profiles).`,
+    `Truncated: ${truncated.join(', ') || 'none'}.`,
+    ...(omitted.length ? [`Omitted for space: ${omitted.join(', ')}.`] : []),
+    `Comparison prompt: ${usedBytes}/${budgetBytes} bytes, ${remainingBytes} bytes remaining.`,
+  ].join(' ');
+}
+
 export function formatRunSummary(manifest: RunManifest): string {
   const summary = formatReviews(manifest);
   const comparison = manifest.synthesis;
@@ -139,7 +160,7 @@ export function formatRunSummary(manifest: RunManifest): string {
       ? `\n  ${clickablePath(report.outputFile)}`
       : '';
   const cost = report?.cost ? ` ($${report.cost.cost_usd.toFixed(2)})` : '';
-  return `${summary}\nFinal comparison by ${toolId} — ${status}${cost}${reason ? `. ${reason}` : ''}${path}\n`;
+  return `${summary}\nFinal comparison by ${toolId} — ${status}${cost}${reason ? `. ${reason}` : ''}${path}\n  ${formatComparisonDetails(comparison)}\n`;
 }
 
 function formatReviews(manifest: RunManifest): string {

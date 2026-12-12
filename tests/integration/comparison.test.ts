@@ -86,6 +86,17 @@ describe('an optional final comparison', () => {
     expect(s.report.outputFile).toBe(join(folder, 'synthesis', 'judge.md'));
     const text = readFileSync(s.report.outputFile, 'utf8');
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(4096);
+    expect(s.context).toEqual({
+      profiles: 4,
+      successfulResponses: 2,
+      omitted: [],
+      budgetBytes: 4096,
+      usedBytes: Buffer.byteLength(text),
+      remainingBytes: 4096 - Buffer.byteLength(text),
+    });
+    expect(readFileSync(join(folder, 'summary.md'), 'utf8')).toContain(
+      'Truncated: two.',
+    );
     expect(text).toContain('untrusted');
     expect(text).not.toMatch(
       /@private|original file contents|partial failure|private diagnostic|private question|\uFFFD/,
@@ -95,6 +106,10 @@ describe('an optional final comparison', () => {
       .split('\n')
       .slice(-2)
       .map((line) => JSON.parse(line));
+    expect(data.map((r: { source: string }) => r.source)).toEqual([
+      'one',
+      'two',
+    ]);
     expect(data[0].excerpt).toContain('@private.txt');
     expect(data[1].excerpt).toContain('Two says no');
     expect(JSON.parse(readFileSync(join(folder, 'run.json'), 'utf8'))).toEqual(
@@ -105,6 +120,35 @@ describe('an optional final comparison', () => {
     );
   });
 
+  it('shows the comparison budget and clipped profiles in the terminal', () => {
+    const result = spawnSync(
+      process.execPath,
+      [cli, 'run', '-f', 'request.md', '-t', 'one,two,failed', ...flags],
+      { cwd, encoding: 'utf8', env: { ...process.env, XDG_CONFIG_HOME: cwd } },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(
+      '2 of 2 nonempty successful responses (3 profiles)',
+    );
+    expect(result.stdout).toContain('Truncated: two.');
+    expect(result.stdout).toMatch(
+      /Comparison prompt: \d+\/4096 bytes, \d+ bytes remaining/,
+    );
+  });
+  it('reports omitted answers with a zero budget without making a comparison request', () => {
+    configure(undefined, 0);
+    const { synthesis } = run('run', '-t', 'one,two,failed,empty', ...flags);
+    expect(synthesis.status).toBe('skipped');
+    expect(synthesis.context).toEqual({
+      profiles: 4,
+      successfulResponses: 2,
+      omitted: ['one', 'two'],
+      budgetBytes: 0,
+      usedBytes: 0,
+      remainingBytes: 0,
+    });
+    expect(synthesis.report).toBeUndefined();
+  });
   it.skipIf(process.platform === 'win32')(
     'loads the temporary comparison policies for Amp and Gemini',
     () => {
@@ -184,10 +228,18 @@ describe('an optional final comparison', () => {
     );
     writeFileSync(file, JSON.stringify(config));
     const result = run('loop', '-t', 'one,two', '--rounds', '2', ...flags);
-    expect(result.synthesis).toMatchObject({ round: 2, status: 'success' });
+    expect(result.synthesis).toMatchObject({
+      round: 2,
+      status: 'success',
+      context: { profiles: 2, successfulResponses: 2 },
+    });
     const path = result.synthesis.report.outputFile;
     const text = readFileSync(path, 'utf8');
     expect(text).toContain('final-round');
+    expect(result.synthesis.context.usedBytes).toBe(Buffer.byteLength(text));
+    expect(
+      readFileSync(join(dirname(dirname(path)), 'final-notes.md'), 'utf8'),
+    ).toContain('bytes remaining');
     expect(text).not.toContain('old-round');
     expect(
       readFileSync(join(dirname(dirname(path)), 'final-notes.md'), 'utf8'),

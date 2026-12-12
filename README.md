@@ -115,6 +115,8 @@ With Counselors 0.8.0 or later, inspect all providers or refresh a single catalo
 
 ```bash
 counselors tools models --details
+counselors tools models --changes
+counselors tools models grok --changes --json
 counselors tools models codex --refresh --json --details
 counselors tools models --offline --json
 ```
@@ -133,9 +135,11 @@ Listing models or opening the interactive `init` or `tools add` picker refreshes
 | Ollama | `ollama list`, then local registry manifests when no custom host is set |
 | LM Studio | `lms ls --llm --json` |
 
+- `--changes` refreshes the catalog and compares model IDs with the previous successful snapshot for that provider. `+` marks IDs that appeared and `-` marks IDs that disappeared. A first check establishes a baseline. A failed check or a switch between different sources produces no additions or removals. An empty list from a working local runtime can mean the last local model was removed.
+- `--changes --json` returns source metadata and a `changes` object with `status`, `previousCheckedAt`, `added`, `removed` and `saved`. Add `--details` to include the full model list. Run `--changes` instead of a separate refresh, since a successful refresh updates the comparison baseline. It cannot be combined with `--offline`.
 - `--refresh` checks the source immediately. Provider CLIs may contact their services. Counselors sends no inference prompt.
 - `--offline` only reads saved Counselors snapshots and built-in defaults. It never launches a provider. Use it separately from `--refresh`.
-- `--json` keeps the provider-to-array format. Add `--details` for `models`, `source`, `status` and `checkedAt`. The timestamp records when Counselors successfully read that source. A vendor cache or installed bundle may itself be older.
+- Plain `--json` keeps the provider-to-array format. Add `--details` for `models`, `source`, `status` and `checkedAt`. The timestamp records when Counselors successfully read that source. A vendor cache or installed bundle may itself be older.
 - A failed check keeps the last successful list as `stale`. With no snapshot, the provider shows built-in presets (`fallback`) or `unavailable`. An empty list from a working local runtime means it reported no eligible local chat models.
 
 Snapshots live in `model-cache/` beside `config.json`. Refreshing never rewrites saved profiles or groups. Use `--refresh` after changing accounts or provider settings. The catalog does not verify quotas or model access. Custom executables have no common discovery protocol and are never probed by this command. `init --auto` keeps its recommended defaults. `run` and `loop` do no catalog discovery.
@@ -166,9 +170,12 @@ Use the four IDs below only if they appear in `counselors ls`. You can substitut
 ```bash
 counselors groups add review --tools claude-default,codex-gpt-6.2-sol,grok-default,antigravity-default
 counselors groups list
+counselors doctor --group review
 counselors run --group review -f review.md --dry-run
 counselors run --group review -f review.md --json
 ```
+
+`counselors doctor --group review` checks only the selected group, its binaries, versions, read-only capabilities and configured models. It reads catalog metadata without advancing the `--changes` baseline or sending an inference prompt. Provider CLIs can contact their services. Missing models produce warnings because a catalog can be incomplete. Unknown or empty groups, missing profiles, missing executables and known cloud models in local profiles fail the check. CLI defaults, aliases and custom profiles cannot establish model access or remaining quota. Use `tools test` to send a real prompt.
 
 In a v0.6.0 run of the [quick start](#quick-start) question, all four tools returned `[10, 2, 3]` and suggested `prices.sort((a, b) => a - b)`. Only Claude pointed out that `sort()` also mutates the array. If callers need the original order, sort a copy with `[...prices].sort((a, b) => a - b)`.
 
@@ -259,6 +266,10 @@ counselors loop -t codex-gpt-6.2-sol -f review.md --rounds 3 --round-delay 30s -
 - Delays start at two seconds and double up to 60 seconds. Use `--retry-delay` with a positive retry count to change the first delay. A `Retry-After` header on its own line can extend the wait. If it requires more than 60 seconds or the wait would use up the remaining timeout, Counselors stops retrying. With retries enabled, the tool report includes `attempts` counting the initial request.
 - `--round-delay` adds a pause before each subsequent round, up to 24 hours. It defaults to zero. The pause counts toward `--duration`. Press Ctrl+C to cancel a wait.
 
+### Can reviewers see who wrote each answer?
+
+The first round sends each reviewer the prompt without other reviewers’ answers. This does not isolate tools with access to shared files. In later `loop` rounds, filenames or inline labels identify the profiles behind earlier answers. The optional final reviewer also receives each excerpt with its profile ID. These labels are user-configured names and may differ from the underlying model IDs. Counselors asks for a comparison of the evidence. It does not collect ballots or count votes.
+
 ### Opt in to a final comparison
 
 Use `--synthesize <profile>` with `run` or `loop` to ask one saved profile to compare successful answers. The reviewer can be one of the original profiles. Preview the destination first. Replace the profile IDs with your own.
@@ -273,6 +284,7 @@ counselors loop -t ollama-demo,studio-demo -f review.md --rounds 2 --synthesize 
 - Counselors compares nonempty, successful answers from the last round only. It skips the extra call if fewer than two responses fit, the loop stops due to cancellation, or the time budget expires.
 - The prompt contains instructions and labelled excerpts captured in memory. The comparison uses a fresh temporary working directory. Counselors never expands file references from report text. The reviewer gets at least `bestEffort` read-only restrictions even when the original run uses `--read-only off`. The CLI and its configuration determine which tools are available. Use a trusted profile. A temporary directory alone cannot prevent file or network access.
 - The serialized prompt shares `maxContextKb` across reviewers with a maximum of 1 MiB. The profile timeout, read-only policy and retry settings apply. A timed loop may stop before another round to leave time for the comparison. It estimates the time needed from the last round and still skips comparison if the deadline has passed.
+- The terminal and Markdown summary show how many nonempty successful answers fit, which profiles were truncated or omitted, and how many bytes remain. In `run.json`, `synthesis.context` records `profiles`, `successfulResponses`, `omitted`, `budgetBytes`, `usedBytes` and `remainingBytes`. These byte counts cover the serialized comparison prompt, including instructions and JSON escaping. They do not measure provider tokens or quota. Skipped comparisons use zero bytes.
 - Check `synthesis.status` in `run.json` separately from `tools`. The `sources` and `truncated` arrays identify the excerpts used. The nested `report` records the extra invocation, output path and any available cost. A failed comparison leaves the original answers and local summary available.
 
 ## Results and automation
@@ -323,7 +335,7 @@ counselors groups --help
 
 | Task | Subcommands after `counselors` |
 | --- | --- |
-| Find installed CLIs and inspect settings | `tools discover`, `ls -v`, `config`, `doctor` |
+| Find installed CLIs and inspect settings | `tools discover`, `ls -v`, `config`, `doctor`, `doctor --group review` |
 | Choose models and manage profiles | `tools models`, `tools add`, `tools add-local`, `tools rename`, `tools remove` |
 | Send a short test prompt | `tools test` followed by space-separated profile IDs |
 | Manage groups | `groups add`, `groups list`, `groups remove` |
@@ -363,7 +375,7 @@ Run trusted executables in a trusted directory. A read-only agent can still read
 | Antigravity returns HTTP 429 | Check the signed-in account and quota with `agy usage`. Respect the retry or reset time. A catalog entry alone does not establish remaining capacity. |
 | Grok Build reports a model is outside weekly usage | Choose a model included in your plan. Retrying cannot change the allowance. |
 | No eligible tools | Check the effective permissions with `doctor`. A strict run containing only Grok Build will have no eligible tools. |
-| Login or model error | Verify the provider CLI directly. `doctor` checks configuration and executable availability. A real prompt tests access. |
+| Login or model error | Verify the provider CLI directly. `doctor --group review` also checks pinned IDs against the provider catalog. A real prompt tests access. |
 | Empty or unexpected answer | Check the individual Markdown and stderr files. For short, exact tasks use a prompt file with `run`. |
 | Local model fails | Check the runtime, available memory, and exact model ID. The `tools test` probe has a 30-second timeout, which may be too short for a cold start. |
 
