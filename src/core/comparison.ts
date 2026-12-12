@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveAdapter } from '../adapters/index.js';
 import { SAFE_ID_RE } from '../constants.js';
@@ -9,7 +8,6 @@ import type {
   RunManifest,
   SynthesisReport,
 } from '../types.js';
-import { warn } from '../ui/logger.js';
 import { formatComparisonDetails } from '../ui/output.js';
 import { stricterReadOnly } from './config.js';
 import { truncateUtf8 } from './context.js';
@@ -61,44 +59,12 @@ export function reportRecord(
   return best;
 }
 
-// Only the current prompt and adapter-specific restrictions belong in this workspace.
-export function prepareReviewFiles(
-  cwd: string,
-  adapterId: string,
-  promptContent: string,
-) {
-  const promptFilePath = join(cwd, 'prompt.md');
-  writeFileSync(promptFilePath, promptContent, {
-    flag: 'wx',
-    mode: 0o600,
-  });
-  if (adapterId === 'amp') {
-    writeFileSync(
-      join(cwd, 'comparison.json'),
-      JSON.stringify({
-        'amp.tools.disable': ['*'],
-        'amp.mcpPermissions': [
-          { matches: { command: '*' }, action: 'reject' },
-          { matches: { url: '*' }, action: 'reject' },
-        ],
-      }),
-      { flag: 'wx', mode: 0o600 },
-    );
-  } else if (adapterId === 'gemini') {
-    writeFileSync(
-      join(cwd, 'comparison.toml'),
-      '[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n',
-      { flag: 'wx', mode: 0o600 },
-    );
-  }
-  return promptFilePath;
-}
-
 export function prepareComparison(
   toolId: string | undefined,
   config: Config,
   toolIds: string[],
   policy: ReadOnlyLevel,
+  clean = false,
 ) {
   if (toolId === undefined) return;
   if (!SAFE_ID_RE.test(toolId) || !Object.hasOwn(config.tools, toolId))
@@ -214,17 +180,8 @@ export function prepareComparison(
       const promptContent = `${instruction}\n\n${lines.join('\n')}`;
       context.usedBytes = Buffer.byteLength(promptContent);
       context.remainingBytes = bytes - context.usedBytes;
-      let cwd: string | undefined;
-      let phase = 'prepare the temporary workspace';
+      let phase = 'prepare the output directory';
       try {
-        // Keep project files, previous reports and workspace instructions out
-        // of the working directory. Only pass this invocation's own prompt.
-        cwd = mkdtempSync(join(tmpdir(), 'counselors-comparison-'));
-        const promptFilePath = prepareReviewFiles(
-          cwd,
-          adapter.id,
-          promptContent,
-        );
         const folder = join(outputDir, 'synthesis');
         mkdirSync(folder, { mode: 0o700 });
         process.stderr.write(
@@ -234,14 +191,13 @@ export function prepareComparison(
         const [report] = await dispatch({
           config,
           toolIds: [toolId],
-          promptFilePath,
           promptContent,
           outputDir: folder,
-          cwd,
           readOnlyPolicy: policy,
           retry,
           deadlineMs,
           synthesis: true,
+          clean,
         });
         if (
           !report.outputFile &&
@@ -275,14 +231,6 @@ export function prepareComparison(
           status: 'error',
           reason: `Could not ${phase} for comparison.`,
         };
-      } finally {
-        if (cwd) {
-          try {
-            rmSync(cwd, { recursive: true, force: true });
-          } catch {
-            warn('Could not remove the temporary comparison directory.');
-          }
-        }
       }
     },
   };

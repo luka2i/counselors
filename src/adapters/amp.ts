@@ -72,6 +72,7 @@ export class AmpAdapter extends BaseAdapter {
   }
 
   buildInvocation(req: RunRequest): Invocation {
+    const isolated = this.isIsolated(req);
     const args = ['-x'];
 
     if (req.extraFlags) {
@@ -82,7 +83,7 @@ export class AmpAdapter extends BaseAdapter {
 
     const settingsFile = isDeep ? AMP_DEEP_SETTINGS_FILE : AMP_SETTINGS_FILE;
 
-    if (req.synthesis) {
+    if (isolated) {
       args.push('--settings-file', './comparison.json');
     } else if (req.readOnlyPolicy === 'enforced') {
       if (!canEnforceReadOnly(req.extraFlags)) {
@@ -97,14 +98,15 @@ export class AmpAdapter extends BaseAdapter {
 
     // Amp uses stdin for prompt delivery
     // Append oracle instruction like the existing skill does
-    const deepSafetyPrompt = isDeep
-      ? '\n\nMANDATORY: Do not change any files. You are in read-only mode.'
-      : '';
+    const deepSafetyPrompt =
+      isDeep && !req.clean
+        ? '\n\nMANDATORY: Do not change any files. You are in read-only mode.'
+        : '';
 
     const stdinContent =
       req.prompt +
       deepSafetyPrompt +
-      (req.synthesis
+      (isolated
         ? ''
         : '\n\nUse the oracle tool to provide deeper reasoning and analysis on the most complex or critical aspects of this review.');
 

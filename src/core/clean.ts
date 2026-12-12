@@ -1,0 +1,137 @@
+import { basename } from 'node:path';
+import type { Command } from 'commander';
+import { isBuiltInTool, resolveAdapter } from '../adapters/index.js';
+import type { CleanPlan, Config, ToolConfig } from '../types.js';
+import { warn } from '../ui/logger.js';
+import { localFlags } from './model-catalog.js';
+
+export interface CleanOptions {
+  clean?: boolean;
+  cleanStrict?: boolean;
+}
+
+export function cleanFlags(cmd: Command) {
+  return cmd
+    .option(
+      '--clean',
+      'Use an isolated text prompt and suppress skills and plugins where supported',
+    )
+    .option(
+      '--clean-strict',
+      'Require clean-mode controls for every selected CLI before dispatch',
+    );
+}
+
+const limitations: Record<string, string | null> = {
+  codex: null,
+  claude: null,
+  grok: 'Grok user skills and plugins can still load.',
+  antigravity:
+    'Antigravity disables slash expansion but may still discover global skills and plugins.',
+  gemini:
+    'Gemini may ignore workspace skill settings in an untrusted directory.',
+  opencode:
+    'OpenCode disables external plugins and denies tools but may discover skill metadata.',
+  amp: 'Amp can still load native skills and global plugins.',
+};
+
+function nativeChat(tool: ToolConfig) {
+  if (!tool.stdin || !tool.inlinePriorOutputs || tool.readOnly.flags?.length)
+    return false;
+  const binary = basename(tool.binary)
+    .replace(/\.(cmd|exe|bat|com)$/i, '')
+    .toLowerCase();
+  const flags = tool.extraFlags ?? [];
+  if (!flags[1] || !/^[\w][\w.:/-]*$/.test(flags[1])) return false;
+  if (binary !== 'ollama' && binary !== 'lms') return false;
+  const expected = localFlags(
+    binary === 'ollama' ? 'ollama' : 'lmstudio',
+    flags[1],
+  );
+  return (
+    expected.length === flags.length &&
+    expected.every((flag, i) => flag === flags[i])
+  );
+}
+
+// User-defined plugin paths, session resumes or config overrides must
+// never re-enable customizations behind a clean plan.
+function validateFlags(id: string, adapter: string, flags: string[]) {
+  const allowed: Record<string, string[]> = {
+    claude: ['--model', '--effort'],
+    codex: ['-m', '--model'],
+    grok: ['--model', '-m', '--effort', '--reasoning-effort'],
+    antigravity: ['--model', '--effort'],
+    gemini: ['--model', '-m'],
+    amp: ['--model', '--mode', '-m'],
+    opencode: ['--model', '-m', '--variant'],
+  };
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    if (
+      adapter === 'codex' &&
+      (flag === '--oss' || flag === '--ignore-user-config')
+    )
+      continue;
+    const value = flags[++i];
+    if (value && adapter === 'codex') {
+      if (
+        flag === '-c' &&
+        /^model_reasoning_effort=(minimal|low|medium|high|xhigh|none)$/.test(
+          value,
+        )
+      )
+        continue;
+      if (
+        flag === '--local-provider' &&
+        ['ollama', 'lmstudio'].includes(value) &&
+        flags.includes('--oss')
+      )
+        continue;
+    }
+    if (
+      !allowed[adapter]?.includes(flag) ||
+      !value ||
+      !/^[\w][\w./:@+-]*(?:\[\w+=[\w.-]+(?:,\w+=[\w.-]+)*\])?$/.test(value)
+    )
+      throw new Error(
+        `Clean mode cannot use the extra flags for "${id}". Use a profile with only model and effort settings.`,
+      );
+  }
+}
+
+export function prepareClean(
+  config: Config,
+  ids: (string | undefined)[],
+  opts: CleanOptions,
+): CleanPlan | undefined {
+  if (!opts.clean && !opts.cleanStrict) return;
+  const partial: string[] = [];
+  const notices: string[] = [];
+  for (const id of new Set(ids)) {
+    if (id === undefined) continue;
+    if (!Object.hasOwn(config.tools, id))
+      throw new Error(`Unknown clean profile "${id}".`);
+    const tool = config.tools[id];
+    const adapter = resolveAdapter(id, tool);
+    const name = tool.adapter ?? id;
+    if (!isBuiltInTool(name) || !Object.hasOwn(limitations, name)) {
+      if (nativeChat(tool)) continue;
+      throw new Error(
+        `Clean mode does not support custom or legacy profile "${id}".`,
+      );
+    }
+    validateFlags(id, name, tool.extraFlags ?? []);
+    adapter.validateRestrictedFlags?.(tool.extraFlags ?? []);
+    if (limitations[name]) {
+      partial.push(id);
+      notices.push(`${id}: ${limitations[name]}`);
+    }
+  }
+  if (opts.cleanStrict && partial.length)
+    throw new Error(
+      `--clean-strict stopped before dispatch. ${notices.join(' ')}`,
+    );
+  for (const notice of notices) warn(`Partial clean mode for ${notice}`);
+  return { strict: Boolean(opts.cleanStrict), partial };
+}

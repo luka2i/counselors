@@ -9,6 +9,7 @@ import { synthesize } from './synthesis.js';
 import { type RetryPolicy, waitForDelay } from './timing.js';
 
 export interface LoopOptions {
+  clean?: boolean;
   retry?: RetryPolicy;
   roundDelayMs?: number;
   onRoundDelay?: (delayMs: number, round: number) => void;
@@ -63,7 +64,8 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     onProgress,
   } = options;
 
-  const needsText = toolIds.some((id) => config.tools[id]?.inlinePriorOutputs);
+  const needsText =
+    options.clean || toolIds.some((id) => config.tools[id]?.inlinePriorOutputs);
   const contextBytes =
     Math.max(0, Math.min(config.defaults.maxContextKb, 1024)) * 1024;
   const priorText: string[] = [];
@@ -120,33 +122,24 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       const roundDir = join(outputDir, `round-${round}`);
       mkdirSync(roundDir, { recursive: true });
 
-      // Build round prompt: augment with @file references for round 2+
-      let roundPrompt: string;
-      const priorRoundReportPaths = collectPriorOutputPaths(
-        outputDir,
-        completedRounds,
-      );
-
-      if (round > 1 && priorRoundReportPaths.length > 0) {
-        roundPrompt = augmentPromptWithPriorOutputs(
-          promptContent,
-          priorRoundReportPaths,
-        );
-      } else {
-        roundPrompt = promptContent;
-      }
-
-      // Write round prompt
       const roundPromptFile = resolve(roundDir, 'prompt.md');
-      safeWriteFile(roundPromptFile, roundPrompt);
+      const paths = options.clean
+        ? []
+        : collectPriorOutputPaths(outputDir, completedRounds);
 
-      // Dispatch this round
       // Text-only providers cannot open @file references. Keep bounded excerpts of
       // actual responses in memory, without expanding paths supplied in prompts.
       const textOnlyPrompt = priorText.length
         ? `${promptContent}\n\nPrior round responses (review and refine):\n${priorText.join('\n')}`
         : promptContent;
+      const roundPrompt = options.clean
+        ? textOnlyPrompt
+        : paths.length
+          ? augmentPromptWithPriorOutputs(promptContent, paths)
+          : promptContent;
+      safeWriteFile(roundPromptFile, roundPrompt);
       const reports = await dispatch({
+        clean: options.clean,
         retry: options.retry,
         deadlineMs: deadline,
         config,

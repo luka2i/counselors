@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import type { Command } from 'commander';
 import { resolveAdapter } from '../adapters/index.js';
 import { SAFE_ID_RE } from '../constants.js';
+import { type CleanOptions, cleanFlags, prepareClean } from '../core/clean.js';
 import { stricterReadOnly } from '../core/config.js';
 import { parseWeights } from '../core/council.js';
 import {
@@ -23,7 +24,7 @@ import {
   resolveTools,
 } from './_run-shared.js';
 
-interface Options extends RoleOptions {
+interface Options extends RoleOptions, CleanOptions {
   group?: string;
   tools?: string;
   from?: string;
@@ -41,6 +42,9 @@ interface Options extends RoleOptions {
 function describe(plan: CouncilPlan) {
   return [
     `Council: ${plan.members.join(', ')}`,
+    ...(plan.clean
+      ? ['Clean mode uses isolated workspaces for all model calls.']
+      : []),
     `Up to ${plan.totalCalls} CLI invocation${plan.totalCalls === 1 ? '' : 's'} (answers ${plan.answerCalls}, ballots ${plan.ballotCalls}, separate synthesis ${plan.synthesisCalls}).`,
     plan.judge
       ? `${plan.judge} will review all answers and synthesize in one call.`
@@ -150,6 +154,11 @@ async function council(promptArg: string | undefined, opts: Options) {
       resolveAdapter(id, tool).validateRestrictedFlags?.(tool.extraFlags ?? []);
     }
   }
+  const clean = prepareClean(
+    config,
+    [...(opts.from ? [] : members), ...voters, finalWriter],
+    opts,
+  );
   const budgetBytes = Math.floor(
     Math.min(config.defaults.maxContextKb, 8) * 1024,
   );
@@ -160,6 +169,7 @@ async function council(promptArg: string | undefined, opts: Options) {
   const synthesisCalls = finalWriter ? 1 : 0;
   const totalCalls = answerCalls + ballotCalls + synthesisCalls;
   const plan: CouncilPlan = {
+    clean,
     members,
     voters,
     chair,
@@ -245,8 +255,7 @@ async function council(promptArg: string | undefined, opts: Options) {
 }
 
 export function registerCouncilCommand(program: Command) {
-  program
-    .command('council [prompt]')
+  cleanFlags(program.command('council [prompt]'))
     .description(
       'Plan a blind vote. No model calls unless approved with --max-calls.',
     )

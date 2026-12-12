@@ -28,6 +28,7 @@ export class CodexAdapter extends BaseAdapter {
   }));
 
   buildInvocation(req: RunRequest): Invocation {
+    const isolated = this.isIsolated(req);
     const instruction = `Read the file at ${sanitizePath(req.promptFilePath)} and follow the instructions within it.`;
     const args = ['exec'];
 
@@ -38,7 +39,7 @@ export class CodexAdapter extends BaseAdapter {
     const local = req.extraFlags?.includes('--oss');
     args.push(
       '-c',
-      local || req.synthesis ? 'web_search=disabled' : 'web_search=live',
+      local || isolated ? 'web_search=disabled' : 'web_search=live',
       '--skip-git-repo-check',
     );
 
@@ -46,13 +47,31 @@ export class CodexAdapter extends BaseAdapter {
       args.push(...req.extraFlags);
     }
 
-    if (req.council) args.push('--ephemeral');
-    if (req.synthesis) {
+    if (req.council || req.clean) args.push('--ephemeral');
+    if (req.clean) {
+      if (!req.extraFlags?.includes('--ignore-user-config'))
+        args.push('--ignore-user-config');
+      args.push(
+        '--enable',
+        'skip_host_skill_discovery',
+        '--enable',
+        'omit_skill_descriptions',
+        '-c',
+        'skills.bundled.enabled=false',
+        '-c',
+        'skills.include_instructions=false',
+        '-c',
+        'project_doc_max_bytes=0',
+        '--disable',
+        'skill_mcp_dependency_install',
+      );
+    }
+    if (isolated) {
       for (const feature of ['shell_tool', 'unified_exec', 'apps', 'plugins']) {
         args.push('--disable', feature);
       }
     }
-    if (local || req.synthesis) {
+    if (local || isolated) {
       // Local and comparison requests receive the prompt directly.
       args.push('-');
       return {

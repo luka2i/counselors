@@ -20,6 +20,11 @@ export abstract class BaseAdapter implements ToolAdapter {
 
   abstract buildInvocation(req: RunRequest): Invocation;
 
+  // Clean prompts and comparison requests share the most restrictive tool policy.
+  protected isIsolated(req: RunRequest): boolean {
+    return Boolean(req.clean || req.synthesis);
+  }
+
   getEffectiveReadOnlyLevel(_toolConfig: ToolConfig): ReadOnlyLevel {
     return this.readOnly.level;
   }

@@ -82,6 +82,7 @@ export class AntigravityAdapter extends BaseAdapter {
   }
 
   buildInvocation(req: RunRequest): Invocation {
+    const isolated = this.isIsolated(req);
     const instruction = `Read the file at ${sanitizePath(req.promptFilePath)} and follow the instructions within it.`;
     const args: string[] = [];
 
@@ -91,7 +92,7 @@ export class AntigravityAdapter extends BaseAdapter {
       '--settings',
       JSON.stringify({
         permissions: {
-          allow: req.synthesis
+          allow: isolated
             ? [`read_file(${req.promptFilePath})`]
             : [READ_ONLY_RULE],
           ...(restricted
@@ -116,7 +117,7 @@ export class AntigravityAdapter extends BaseAdapter {
       args.push(...req.extraFlags);
     }
 
-    if (req.synthesis) args.push('--disable-slash-commands');
+    if (isolated) args.push('--disable-slash-commands');
     args.push('-p', instruction);
 
     return { cmd: req.binary ?? 'agy', args, cwd: req.cwd };

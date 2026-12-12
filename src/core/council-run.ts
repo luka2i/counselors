@@ -1,18 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import pLimit from 'p-limit';
 import { z } from 'zod';
-import { resolveAdapter } from '../adapters/index.js';
 import { SAFE_ID_RE } from '../constants.js';
 import type {
+  CleanPlan,
   Config,
   ReadOnlyLevel,
   RunManifest,
   ToolReport,
 } from '../types.js';
-import { warn } from '../ui/logger.js';
-import { prepareReviewFiles } from './comparison.js';
 import {
   assignments,
   chairPrompt,
@@ -62,6 +59,7 @@ export function savedAnswers(folder: string, ids: string[]) {
 }
 
 export interface CouncilPlan {
+  clean?: CleanPlan;
   members: string[];
   voters: string[];
   answerOnly?: string[];
@@ -199,40 +197,28 @@ export async function runCouncil(
   };
   const limit = pLimit(config.defaults.maxParallel);
   const invoke = async (id: string, promptContent: string, folder: string) => {
-    const cwd = mkdtempSync(join(tmpdir(), 'counselors-council-'));
-    try {
-      const adapter = resolveAdapter(id, config.tools[id]);
-      const promptFilePath = prepareReviewFiles(cwd, adapter.id, promptContent);
-      let body = '';
-      const [report] = await dispatch({
-        config,
-        toolIds: [id],
-        readOnlyPolicy: policy,
-        outputDir: folder,
-        cwd,
-        promptFilePath,
-        promptContent,
-        synthesis: true,
-        council: true,
-        onProgress: ({ event }) => {
-          if (event === 'started') result.launchedCalls++;
-        },
-        onReportText: (_, text) => {
-          body = text.trim();
-        },
-      });
-      if (report.status === 'success' && !body) {
-        report.status = 'error';
-        report.error = 'Empty response.';
-      }
-      return { report, body };
-    } finally {
-      try {
-        rmSync(cwd, { recursive: true, force: true });
-      } catch {
-        warn('Could not remove a temporary council directory.');
-      }
+    let body = '';
+    const [report] = await dispatch({
+      config,
+      toolIds: [id],
+      readOnlyPolicy: policy,
+      outputDir: folder,
+      promptContent,
+      synthesis: true,
+      council: true,
+      clean: Boolean(plan.clean),
+      onProgress: ({ event }) => {
+        if (event === 'started') result.launchedCalls++;
+      },
+      onReportText: (_, text) => {
+        body = text.trim();
+      },
+    });
+    if (report.status === 'success' && !body) {
+      report.status = 'error';
+      report.error = 'Empty response.';
     }
+    return { report, body };
   };
   const { members, weights, budgetBytes } = plan;
   if (!plan.from) {
@@ -255,6 +241,7 @@ export async function runCouncil(
           prompt: 'Council question (prompt.md)',
           promptSource,
           tools: result.answers,
+          clean: plan.clean,
           readOnlyPolicy: policy,
         } satisfies RunManifest,
         null,

@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import type { Command } from 'commander';
 import { getExecutionBoilerplate } from '../core/boilerplate.js';
+import { type CleanOptions, cleanFlags, prepareClean } from '../core/clean.js';
 import { parseDurationMs } from '../core/cleanup.js';
 import { prepareComparison, saveReview } from '../core/comparison.js';
 import { stricterReadOnly } from '../core/config.js';
@@ -38,8 +39,7 @@ function withExecutionBoilerplate(promptContent: string): string {
 }
 
 export function registerLoopCommand(program: Command): void {
-  const loopCmd = program
-    .command('loop [prompt]')
+  const loopCmd = cleanFlags(program.command('loop [prompt]'))
     .description(
       'Multi-round dispatch — tools (agents) iterate, seeing prior outputs each round',
     )
@@ -102,7 +102,7 @@ export function registerLoopCommand(program: Command): void {
   loopCmd.action(
     async (
       promptArg: string | undefined,
-      opts: {
+      opts: CleanOptions & {
         file?: string;
         tools?: string;
         group?: string;
@@ -157,7 +157,11 @@ export function registerLoopCommand(program: Command): void {
       const { config } = resolved;
 
       // Resolve read-only policy
-      let readOnlyPolicy = resolveReadOnlyPolicy(opts.readOnly, config);
+      let readOnlyPolicy = resolveReadOnlyPolicy(
+        opts.readOnly,
+        config,
+        opts.clean || opts.cleanStrict,
+      );
       if (!readOnlyPolicy) return;
 
       // Parse rounds and duration
@@ -200,6 +204,13 @@ export function registerLoopCommand(program: Command): void {
         return;
       }
 
+      if (
+        (opts.clean || opts.cleanStrict) &&
+        (opts.preset || opts.discoveryTool)
+      )
+        throw new Error(
+          'Clean loops use supplied text only. Omit --preset and --discovery-tool.',
+        );
       // Resolve preset
       let preset: PresetDefinition | undefined;
 
@@ -228,11 +239,17 @@ export function registerLoopCommand(program: Command): void {
 
       const toolIds = eligibleToolIds(config, resolved.toolIds, readOnlyPolicy);
 
+      const clean = prepareClean(
+        config,
+        [...(opts.cleanStrict ? resolved.toolIds : toolIds), opts.synthesize],
+        opts,
+      );
       const comparison = prepareComparison(
         opts.synthesize,
         config,
         toolIds,
         readOnlyPolicy,
+        Boolean(clean),
       );
 
       // Attach context after any prompt-writing phase so it cannot be lost.
@@ -339,6 +356,7 @@ export function registerLoopCommand(program: Command): void {
           {
             file: opts.file,
             enrichStdinPrompt: false,
+            clean: Boolean(clean),
           },
           cwd,
           config,
@@ -349,7 +367,9 @@ export function registerLoopCommand(program: Command): void {
         slug = prompt.slug;
 
         const shouldEnhanceInline =
-          promptSource === 'inline' && opts.inlineEnhancement !== false;
+          promptSource === 'inline' &&
+          !clean &&
+          opts.inlineEnhancement !== false;
         if (shouldEnhanceInline) {
           const discoveryToolId = getDiscoveryToolId();
           if (!discoveryToolId) return;
@@ -415,8 +435,7 @@ export function registerLoopCommand(program: Command): void {
       }
 
       if (review.text) promptContent += `\n\n## Context\n\n${review.text}`;
-      // Always include execution boilerplate regardless of prompt source.
-      promptContent = withExecutionBoilerplate(promptContent);
+      if (!clean) promptContent = withExecutionBoilerplate(promptContent);
 
       if (!slug) slug = generateSlug('loop');
 
@@ -431,6 +450,7 @@ export function registerLoopCommand(program: Command): void {
           dryOutputDir,
           readOnlyPolicy,
           cwd,
+          Boolean(clean),
         );
         info(formatDryRun(invocations));
         if (comparison) info(comparison.description);
@@ -471,6 +491,7 @@ export function registerLoopCommand(program: Command): void {
 
       try {
         const loopResult = await runLoop({
+          clean: Boolean(clean),
           reserveComparison: !!comparison,
           onReportText: comparison?.capture,
           retry,
@@ -519,6 +540,7 @@ export function registerLoopCommand(program: Command): void {
 
         // Build manifest
         const manifest: RunManifest = {
+          clean,
           timestamp: new Date().toISOString(),
           slug,
           prompt: promptLabel,

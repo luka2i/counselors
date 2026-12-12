@@ -215,6 +215,7 @@ const internalToCli = new Map(READ_ONLY_MAP.map(([c, i]) => [i, c]));
 export function resolveReadOnlyPolicy(
   readOnlyInput: string | undefined,
   config: Config,
+  clean = false,
 ): ReadOnlyLevel | null {
   const input =
     readOnlyInput ??
@@ -228,12 +229,18 @@ export function resolveReadOnlyPolicy(
     process.exitCode = 1;
     return null;
   }
+  if (clean && policy === 'none') {
+    if (readOnlyInput === 'off')
+      throw new Error('Clean mode requires read-only dispatch.');
+    return 'bestEffort';
+  }
   return policy;
 }
 
 // ── Prompt resolution ──
 
 export interface PromptOpts extends ContextOptions {
+  clean?: boolean;
   file?: string;
   enrichStdinPrompt?: boolean;
 }
@@ -278,7 +285,11 @@ export async function resolvePrompt(
   if (promptArg) {
     return {
       branchDiff,
-      promptContent: buildPrompt(promptArg, context),
+      promptContent: opts.clean
+        ? context
+          ? `${promptArg}\n\n${context}`
+          : promptArg
+        : buildPrompt(promptArg, context),
       promptSource: 'inline',
       slug: generateSlug(promptArg),
     };
@@ -304,7 +315,7 @@ export async function resolvePrompt(
     return null;
   }
 
-  const enrichStdinPrompt = opts.enrichStdinPrompt ?? true;
+  const enrichStdinPrompt = opts.enrichStdinPrompt ?? !opts.clean;
   return {
     branchDiff,
     promptContent: enrichStdinPrompt
@@ -382,12 +393,17 @@ export function buildDryRunInvocations(
   outputDir: string,
   readOnlyPolicy: ReadOnlyLevel,
   cwd: string,
+  clean = false,
 ) {
-  const promptFilePath = resolve(outputDir, 'prompt.md');
+  if (clean) cwd = '<isolated-workspace>';
+  const promptFilePath = clean
+    ? '<isolated-workspace>/prompt.md'
+    : resolve(outputDir, 'prompt.md');
   return toolIds.map((id) => {
     const toolConfig = config.tools[id];
     const adapter = resolveAdapter(id, toolConfig);
     const inv = adapter.buildInvocation({
+      ...(clean && { clean: true }),
       prompt: promptContent,
       promptFilePath,
       toolId: id,

@@ -42,6 +42,8 @@ export class GrokAdapter extends ReviewAgent {
         getBinaryVersion(cmd),
         this.preview === 'cursor',
       );
+      if (req.clean && protocol === 'legacy-cursor')
+        throw new Error('Clean mode requires unified Grok Build.');
       if (protocol === 'legacy-cursor')
         return this.legacyInvocation(req, flags);
       if (!protocol)
@@ -62,8 +64,9 @@ export class GrokAdapter extends ReviewAgent {
         'Write',
       );
     }
-    if (req.council) args.push('--no-memory');
-    if (req.synthesis) {
+    if (req.council || req.clean) args.push('--no-memory');
+    if (req.clean) args.push('--verbatim');
+    if (this.isIsolated(req)) {
       args.push(
         '--disable-web-search',
         '--no-subagents',
@@ -80,9 +83,26 @@ export class GrokAdapter extends ReviewAgent {
       cmd,
       args,
       cwd: req.cwd,
-      env: process.env.XAI_API_KEY
-        ? { XAI_API_KEY: process.env.XAI_API_KEY }
-        : undefined,
+      env:
+        req.clean || process.env.XAI_API_KEY
+          ? {
+              ...(process.env.XAI_API_KEY && {
+                XAI_API_KEY: process.env.XAI_API_KEY,
+              }),
+              ...(req.clean && {
+                GROK_CLAUDE_SKILLS_ENABLED: '0',
+                GROK_CURSOR_SKILLS_ENABLED: '0',
+                GROK_CLAUDE_HOOKS_ENABLED: '0',
+                GROK_CURSOR_HOOKS_ENABLED: '0',
+                GROK_CLAUDE_MCPS_ENABLED: '0',
+                GROK_CURSOR_MCPS_ENABLED: '0',
+                GROK_CLAUDE_RULES_ENABLED: '0',
+                GROK_CURSOR_RULES_ENABLED: '0',
+                GROK_CLAUDE_AGENTS_ENABLED: '0',
+                GROK_CURSOR_AGENTS_ENABLED: '0',
+              }),
+            }
+          : undefined,
     };
   }
 
