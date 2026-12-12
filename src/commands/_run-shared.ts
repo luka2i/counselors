@@ -328,7 +328,7 @@ export interface OutputDirResult {
 }
 
 export function createOutputDir(
-  opts: { file?: string; outputDir?: string },
+  opts: { file?: string; outputDir?: string; context?: string },
   slug: string,
   promptContent: string,
   cwd: string,
@@ -336,7 +336,9 @@ export function createOutputDir(
 ): OutputDirResult {
   const baseDir = opts.outputDir || config.defaults.outputDir;
 
-  if (opts.file) {
+  // A combined prompt needs its own file, even when the input already
+  // lives in a run directory. Never append context to the source file.
+  if (opts.file && !opts.context) {
     const absFile = resolve(cwd, opts.file);
     const fileDir = dirname(absFile);
     const resolvedBase = resolve(cwd, baseDir);

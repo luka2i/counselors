@@ -227,6 +227,30 @@ describe('createOutputDir', () => {
     expect(copied).toBe('file content here');
   });
 
+  it('writes the combined file prompt to a new directory without changing the input', async () => {
+    const config = makeConfig();
+    config.defaults.outputDir = testDir;
+    const source = join(testDir, 'previous', 'prompt.md');
+    mkdirSync(join(testDir, 'previous'));
+    writeFileSync(source, 'question');
+    writeFileSync(join(testDir, 'context.md'), 'file details');
+    const opts = { file: source, context: 'context.md' };
+    const prompt = await resolvePrompt(undefined, opts, testDir, config);
+    if (!prompt) throw new Error('Expected a prompt');
+    const result = createOutputDir(
+      opts,
+      prompt.slug,
+      prompt.promptContent,
+      testDir,
+      config,
+    );
+    expect(readFileSync(source, 'utf8')).toBe('question');
+    expect(prompt.promptContent).toContain('file details');
+    expect(readFileSync(result.promptFilePath, 'utf8')).toBe(
+      prompt.promptContent,
+    );
+  });
+
   it('reuses directory when file is inside base dir', () => {
     const config = makeConfig();
     const baseDir = join(testDir, 'agents', 'counselors');
