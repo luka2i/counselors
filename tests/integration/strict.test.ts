@@ -81,24 +81,27 @@ describe('strict profiles', () => {
   it.each([
     ['--read-only', 'strict'],
     ['--preset', 'bughunt'],
-  ])('uses the first eligible tool for both prep phases with %s %s', (flag, value) => {
-    const result = run(
-      'loop',
-      'review',
-      '-t',
-      'weak,strong',
-      flag,
-      value,
-      '--rounds',
-      '1',
-      '--json',
-    );
-    expect(result.status, result.stderr).toBe(0);
-    expect(existsSync(join(cwd, 'weak'))).toBe(false);
-    expect(
-      readFileSync(join(cwd, 'strong'), 'utf8').trim().split('\n'),
-    ).toHaveLength(3);
-  });
+  ])(
+    'uses the first eligible tool for both prep phases with %s %s',
+    (flag, value) => {
+      const result = run(
+        'loop',
+        'review',
+        '-t',
+        'weak,strong',
+        flag,
+        value,
+        '--rounds',
+        '1',
+        '--json',
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(existsSync(join(cwd, 'weak'))).toBe(false);
+      expect(
+        readFileSync(join(cwd, 'strong'), 'utf8').trim().split('\n'),
+      ).toHaveLength(3);
+    },
+  );
 
   it('rejects a weaker explicit discovery tool before starting work', () => {
     const result = run(
@@ -117,19 +120,19 @@ describe('strict profiles', () => {
       expect(existsSync(join(cwd, name))).toBe(false);
   });
 
-  it.each([
-    'run',
-    'loop',
-  ])('filters %s previews and rejects an empty selection', (cmd) => {
-    const args = [cmd, 'review', '--read-only', 'strict', '--dry-run', '-t'];
-    const preview = run(...args, 'weak,strong');
-    expect(preview.status, preview.stderr).toBe(0);
-    expect(preview.stdout).toContain('strong');
-    expect(preview.stdout).not.toContain('weak');
-    const rejected = run(...args, 'weak');
-    expect(rejected.status).toBe(1);
-    expect(rejected.stderr).toContain('No eligible tools');
-    for (const name of ['weak', 'strong', 'out'])
-      expect(existsSync(join(cwd, name))).toBe(false);
-  });
+  it.each(['run', 'loop'])(
+    'filters %s previews and rejects an empty selection',
+    (cmd) => {
+      const args = [cmd, 'review', '--read-only', 'strict', '--dry-run', '-t'];
+      const preview = run(...args, 'weak,strong');
+      expect(preview.status, preview.stderr).toBe(0);
+      expect(preview.stdout).toContain('strong');
+      expect(preview.stdout).not.toContain('weak');
+      const rejected = run(...args, 'weak');
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr).toContain('No eligible tools');
+      for (const name of ['weak', 'strong', 'out'])
+        expect(existsSync(join(cwd, name))).toBe(false);
+    },
+  );
 });

@@ -12,8 +12,17 @@ updates:
     open-pull-requests-limit: 5
     cooldown:
       default-days: 3
+    # Revisit these majors when the minimum supported Node.js version
+    # reaches 22.13. update-types only applies to version updates.
+    ignore:
+      - dependency-name: "commander"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "cross-spawn"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "vitest"
+        update-types: ["version-update:semver-major"]
     groups:
-      # Leave major upgrades ungrouped for individual Node compatibility checks.
+      # Leave other major upgrades ungrouped for individual compatibility checks.
       npm-runtime:
         applies-to: version-updates
         dependency-type: production

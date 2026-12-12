@@ -42,30 +42,30 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('local model profiles', () => {
-  it.each([
-    'ollama',
-    'lmstudio',
-  ])('adds and runs a %s profile without changing existing profiles', (provider) => {
-    call('tools', 'add-local', provider, 'user/model:tag');
-    const file = join(dir, 'counselors', 'config.json');
-    const snapshot = readFileSync(file, 'utf8');
-    expect(JSON.parse(snapshot).tools[provider].extraFlags).toContain(
-      'user/model:tag',
-    );
-    expect(call('tools', 'test', provider)).toContain('OK');
-    call('run', '-t', provider, '-f', writePrompt());
-    call('loop', '-t', provider, '--rounds', '2', '-f', writePrompt());
-    expect(readFileSync(join(dir, 'seen-stdin'), 'utf8')).toContain(
-      'OK native-response-marker',
-    );
-    const duplicate = spawnSync(
-      process.execPath,
-      [cli, 'tools', 'add-local', provider, 'another-model'],
-      { env, cwd: dir },
-    );
-    expect(duplicate.status).toBe(1);
-    expect(readFileSync(file, 'utf8')).toBe(snapshot);
-  });
+  it.each(['ollama', 'lmstudio'])(
+    'adds and runs a %s profile without changing existing profiles',
+    (provider) => {
+      call('tools', 'add-local', provider, 'user/model:tag');
+      const file = join(dir, 'counselors', 'config.json');
+      const snapshot = readFileSync(file, 'utf8');
+      expect(JSON.parse(snapshot).tools[provider].extraFlags).toContain(
+        'user/model:tag',
+      );
+      expect(call('tools', 'test', provider)).toContain('OK');
+      call('run', '-t', provider, '-f', writePrompt());
+      call('loop', '-t', provider, '--rounds', '2', '-f', writePrompt());
+      expect(readFileSync(join(dir, 'seen-stdin'), 'utf8')).toContain(
+        'OK native-response-marker',
+      );
+      const duplicate = spawnSync(
+        process.execPath,
+        [cli, 'tools', 'add-local', provider, 'another-model'],
+        { env, cwd: dir },
+      );
+      expect(duplicate.status).toBe(1);
+      expect(readFileSync(file, 'utf8')).toBe(snapshot);
+    },
+  );
   it('can use Codex for repository-aware local agents', () => {
     call('tools', 'add-local', 'ollama', 'user/model:tag', '--driver', 'codex');
     const cfg = JSON.parse(
