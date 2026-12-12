@@ -296,6 +296,8 @@ counselors loop -t ollama-demo,studio-demo -f review.md --rounds 2 --synthesize 
 | One blind judge scores and writes the final answer in one response (`--judge`) | 5 calls | 1 call |
 | Each author reviews the other three, then Counselors counts votes locally | 8 calls | 4 calls |
 | Peer voting with an additional final writer (`--synthesize`) | 9 calls | 5 calls |
+| Three voters, one answer-only author, `--chair host` | 7 calls | 3 calls |
+| Three voters, one answer-only author, `--chair <profile>` | 7–8 calls | 3–4 calls |
 
 ```bash
 node dist/cli.js council --group review -f review.md
@@ -311,12 +313,36 @@ To avoid repeating a completed review, give `--from` the directory containing `r
 node dist/cli.js council --group review --from "$RUN_DIR" --judge studio-demo --json
 ```
 
+### Who votes and who chairs?
+
+All authors vote by default. Use `--answer-only` to exclude specific authors from voting. At least two voters must remain. These commands preview a four-author council with three voters.
+
+```bash
+node dist/cli.js council --group review --answer-only grok-default --chair host -f review.md
+node dist/cli.js council --group review --answer-only grok-default --chair claude-default -f review.md
+```
+
+- `--chair <profile>` calls a member or an outside profile only if the vote needs a decision. The chair receives freshly shuffled excerpts, aggregate scores and anonymous reviewer comments within the prompt budget. Allow for the full plan with `--max-calls 8` in the second example. Check `launchedCalls` in `council.json` for the actual count.
+- `--chair host` writes the same blind prompt to `chair.md` if a decision is needed. Give only that file to the calling agent for synthesis. The CLI makes no extra model request and reports `awaiting-host` with exit code 0. The host may use tokens when it answers.
+- `--chair none` stops at the ranking. `--synthesize <profile>` always requests a final writer after a valid vote, with excerpts and aggregate scores only. `--judge <profile>` replaces peer voting with a single combined review.
+
+To save defaults, create a separate group. Replace the sample IDs with configured profiles. The first command writes your user configuration. Repeating `groups add` replaces the membership and roles together.
+
+```bash
+node dist/cli.js groups add panel --tools claude-default,codex-gpt-6.2-sol,grok-default,antigravity-default --answer-only grok-default --chair host
+node dist/cli.js groups list
+node dist/cli.js council --group panel -f review.md
+```
+
+Saved roles apply only to `council` with that single group. Explicit flags override the corresponding defaults. `--judge` ignores both saved roles. Use `--tools` alone for an independent panel. Project settings cannot appoint a recipient.
+
 ### How voting works
 
-- Choose 3–12 distinct profiles for peer voting. Each judge gets one shuffled ballot with letters instead of profile IDs and never sees its own answer. Each answer occupies each position exactly once across judges. `--judge` accepts 2–12 authors and shuffles once. Use a separate judge to avoid scoring its own answer.
-- Each judge returns four integer scores from 0 to 10 and a short reason per answer. `--weights 40,25,20,15` sets the default percentages for correctness, completeness, reasoning and usefulness. Counselors ranks by weighted mean out of 100, then first-place votes. Tied favorites split a vote. Exact ties share a rank.
-- Peer synthesis receives a fresh ordering, excerpts and aggregate scores. It cannot alter the ranking. The local `summary.md` lists the results and evidence. `council.json` and `--json` reveal the ballot mappings to the operator. Keep these files private. Writing style, signatures and the question itself can still identify an author.
-- A missing answer or invalid ballot stops the vote without retries or a winner. If the final writer fails, the ranking survives. Check the exit code and `status`. Only `success` means every requested stage completed.
+- Choose 3–12 distinct profiles for peer voting. Each voter sees letters instead of profile IDs and never sees its own answer. Each answer occupies every position exactly once if everyone votes. With fewer voters, no position repeats for an answer. `--judge` accepts 2–12 authors and shuffles once. Use a separate judge to avoid scoring its own answer.
+- Each voter returns four integer scores from 0 to 10 and a short reason per answer. The default weights are `--weights 40,25,20,15` for correctness, completeness, reasoning and usefulness. Counselors ranks by weighted mean out of 100, then the fraction of eligible reviews that awarded first place. Tied favorites split a vote. Exact ties share a rank.
+- With a chair, a unique winner can bypass the final review when every voter who saw it placed it first without a tie. This requires at least two such voters, a complete ballot set and no clipped questions or answers. Counselors copies the winning text into `synthesis.md` and records `consensus` in `council.json`.
+- `summary.md` lists the results and evidence. `council.json` and `--json` reveal ballot mappings to the operator. Keep them private. Writing style, signatures and the question itself can still identify an author.
+- A missing answer or invalid ballot stops the vote without retries or a winner. If the final writer fails, the ranking survives. Check the exit code and `status` before consuming a final answer.
 
 ### What reaches the provider?
 

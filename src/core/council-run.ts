@@ -15,6 +15,8 @@ import { warn } from '../ui/logger.js';
 import { prepareReviewFiles } from './comparison.js';
 import {
   assignments,
+  chairPrompt,
+  consensus,
   councilPrompt,
   finalInstructions,
   parseBallot,
@@ -61,6 +63,9 @@ export function savedAnswers(folder: string, ids: string[]) {
 
 export interface CouncilPlan {
   members: string[];
+  voters: string[];
+  answerOnly?: string[];
+  chair?: string;
   weights: number[];
   budgetBytes: number;
   from?: string;
@@ -71,7 +76,9 @@ export interface CouncilPlan {
   synthesisCalls: number;
   totalCalls: number;
 }
-type Evidence = ReturnType<typeof councilPrompt>['context'];
+type Evidence = ReturnType<typeof councilPrompt>['context'] & {
+  feedbackTruncated?: string[];
+};
 interface Ballot {
   judge: string;
   order: string[];
@@ -83,10 +90,13 @@ interface Ballot {
 interface CouncilResult {
   plan: CouncilPlan;
   outputDir: string;
-  status: 'incomplete' | 'ranked' | 'success';
+  status: 'incomplete' | 'ranked' | 'awaiting-host' | 'success';
+  launchedCalls: number;
   answers: ToolReport[];
   ballots: Ballot[];
   ranking?: Ranking;
+  consensus?: string;
+  handoff?: { file: string; order: string[]; context: Evidence };
   synthesis?: { order: string[]; report: ToolReport; context: Evidence };
   reason?: string;
 }
@@ -95,6 +105,10 @@ interface CouncilResult {
 // Markdown so an answer cannot add links or headings to the local tally.
 function summary(result: CouncilResult) {
   const lines = ['# Council', '', `Status: ${result.status}`, ''];
+  lines.push(
+    `CLI invocations: ${result.launchedCalls} of ${result.plan.totalCalls} planned.`,
+    '',
+  );
   if (result.reason) lines.push(result.reason, '');
   if (result.ranking) {
     lines.push(
@@ -117,7 +131,17 @@ function summary(result: CouncilResult) {
           );
       }
     }
-    if (result.plan.judge)
+    if (result.consensus)
+      lines.push(
+        `Consensus on \`${result.consensus}\`. No additional chair request.`,
+        '',
+      );
+    if (result.handoff)
+      lines.push(
+        '[Blind evidence for the host](chair.md) — final synthesis pending.',
+        '',
+      );
+    if (result.plan.judge || result.consensus)
       lines.push('[Read the final synthesis](synthesis.md)', '');
     if (result.synthesis?.report.status === 'success')
       lines.push(
@@ -126,8 +150,12 @@ function summary(result: CouncilResult) {
       );
   }
   if (
-    [...result.ballots, result.synthesis].some(
-      (b) => b && (b.context.questionTruncated || b.context.truncated.length),
+    [...result.ballots, result.synthesis, result.handoff].some(
+      (b) =>
+        b &&
+        (b.context.questionTruncated ||
+          b.context.truncated.length ||
+          b.context.feedbackTruncated?.length),
     )
   )
     lines.push(
@@ -150,6 +178,7 @@ export async function runCouncil(
     plan,
     outputDir,
     status: 'incomplete',
+    launchedCalls: 0,
     answers: [],
     ballots: [],
   };
@@ -185,6 +214,9 @@ export async function runCouncil(
         promptContent,
         synthesis: true,
         council: true,
+        onProgress: ({ event }) => {
+          if (event === 'started') result.launchedCalls++;
+        },
         onReportText: (_, text) => {
           body = text.trim();
         },
@@ -243,7 +275,7 @@ export async function runCouncil(
   mkdirSync(folder, { mode: 0o700 });
   const jobs = plan.judge
     ? [{ judge: plan.judge, order: shuffle(members) }]
-    : assignments(members);
+    : assignments(members, plan.voters);
   const prompts = jobs.map(({ judge, order }) => ({
     judge,
     order,
@@ -271,24 +303,59 @@ export async function runCouncil(
   const votes = result.ballots.flatMap((b) => (b.votes ? [b.votes] : []));
   if (votes.length !== jobs.length || shutdown.signal.aborted)
     return stop('Incomplete or invalid ballots. No ranking or final request.');
-  result.ranking = tally(members, votes, Boolean(plan.judge));
+  result.ranking = tally(members, votes, Boolean(plan.judge), plan.voters);
   const combined = result.ballots[0].synthesis;
   if (combined)
     safeWriteFile(join(outputDir, 'synthesis.md'), combined, { mode: 0o600 });
-  if (plan.synthesizer) {
+  // Never approve a whole answer on the strength of a truncated excerpt.
+  if (
+    plan.chair &&
+    result.ballots.every(
+      (b) => !b.context.questionTruncated && !b.context.truncated.length,
+    )
+  ) {
+    result.consensus = consensus(result.ranking);
+    if (result.consensus) {
+      safeWriteFile(
+        join(outputDir, 'synthesis.md'),
+        answers.get(result.consensus)!,
+        { mode: 0o600 },
+      );
+      result.status = 'success';
+      return save();
+    }
+  }
+  const writer = plan.synthesizer ?? plan.chair;
+  if (writer) {
     result.status = 'ranked';
     save();
     const order = shuffle(members);
-    const { text, context } = councilPrompt(
-      finalInstructions(order, result.ranking),
-      question,
-      order,
-      answers,
-      budgetBytes,
-    );
+    const { text, context } = plan.chair
+      ? chairPrompt(
+          order,
+          result.ranking,
+          question,
+          answers,
+          votes,
+          budgetBytes,
+        )
+      : councilPrompt(
+          finalInstructions(order, result.ranking),
+          question,
+          order,
+          answers,
+          budgetBytes,
+        );
+    if (plan.chair === 'host') {
+      const file = join(outputDir, 'chair.md');
+      safeWriteFile(file, text, { mode: 0o600 });
+      result.handoff = { file, order, context };
+      result.status = 'awaiting-host';
+      return save();
+    }
     const folder = join(outputDir, 'synthesis');
     mkdirSync(folder, { mode: 0o700 });
-    const { report } = await invoke(plan.synthesizer, text, folder);
+    const { report } = await invoke(writer, text, folder);
     result.synthesis = { order, report, context };
     if (report.status !== 'success')
       return stop('Final synthesis failed. The vote remains available.');

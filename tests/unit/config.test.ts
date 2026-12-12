@@ -561,3 +561,54 @@ it('keeps opt-in profiles available without including them in implicit fan-out',
     }),
   ).toEqual(['normal']);
 });
+
+describe('council group settings', () => {
+  const base: Config = {
+    version: 1,
+    defaults: {
+      timeout: 60,
+      maxParallel: 2,
+      readOnly: 'bestEffort',
+      maxContextKb: 4,
+      outputDir: './out',
+    },
+    tools: Object.fromEntries(
+      ['a', 'b', 'c', 'd'].map((id) => [
+        id,
+        { binary: id, readOnly: { level: 'enforced' as const } },
+      ]),
+    ),
+    groups: { team: ['a', 'b', 'c'], other: ['b', 'c', 'd'] },
+    councils: {
+      team: { chair: 'd', answerOnly: ['b'] },
+      other: { chair: 'host' },
+    },
+  };
+  it('follows renames, removes stale roles, and preserves the host mode', () => {
+    const changed = renameToolInConfig(
+      renameToolInConfig(base, 'd', 'external'),
+      'b',
+      'writer',
+    );
+    expect(changed.councils?.team).toEqual({
+      chair: 'external',
+      answerOnly: ['writer'],
+    });
+    const removed = removeToolFromConfig(changed, 'external');
+    expect(removed.councils?.team).toEqual({ answerOnly: ['writer'] });
+    expect(removeToolFromConfig(removed, 'writer').councils).toEqual({
+      other: { chair: 'host' },
+    });
+    expect(base.councils?.team).toEqual({ chair: 'd', answerOnly: ['b'] });
+    expect(() => renameToolInConfig(base, 'd', 'host')).toThrow(/reserved/);
+  });
+  it('drops roles on group removal or replacement and ignores project recipients', () => {
+    expect(removeGroupFromConfig(base, 'team').councils?.team).toBeUndefined();
+    expect(
+      addGroupToConfig(base, 'team', ['b', 'c', 'd']).councils?.team,
+    ).toBeUndefined();
+    expect(
+      mergeConfigs(base, { defaults: { maxParallel: 2 } }).councils,
+    ).toEqual(base.councils);
+  });
+});

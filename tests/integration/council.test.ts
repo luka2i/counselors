@@ -17,7 +17,7 @@ const cli = resolve('dist/cli.js');
 const ids = ['secret-red', 'secret-blue', 'secret-green', 'secret-gold'];
 let cwd: string;
 let log: string;
-function configure(failure = '') {
+function configure(failure = '', tied = false) {
   const tools = Object.fromEntries(
     [...ids, 'reviewer'].map((id, i) => [
       id,
@@ -40,7 +40,7 @@ function configure(failure = '') {
       else if(stage==='synthesis')console.log('Final judgment');
       else {
         const answers=text.split('\\n').filter(s=>s.startsWith('{"source":')).map(s=>JSON.parse(s)).slice(1);
-        const votes=answers.map(({source,excerpt})=>({id:source,scores:Array(4).fill(Number(excerpt[7])+4),why:'Evidence here'})).reverse();
+        const votes=answers.map(({source,excerpt})=>({id:source,scores:Array(4).fill(${tied} ? 6 : Number(excerpt[7])+4),why:'Evidence here'})).reverse();
         console.log(JSON.stringify({votes,...(text.includes('"synthesis":')?{synthesis:'Combined answer'}:{})}));
       }
     `,
@@ -58,13 +58,16 @@ function configure(failure = '') {
     }),
   );
 }
-function call(...args: string[]) {
-  return spawnSync(process.execPath, [cli, 'council', '--json', ...args], {
+function command(...args: string[]) {
+  return spawnSync(process.execPath, [cli, ...args], {
     cwd,
     encoding: 'utf8',
     env: { ...process.env, XDG_CONFIG_HOME: cwd },
     timeout: 15000,
   });
+}
+function call(...args: string[]) {
+  return command('council', '--json', ...args);
 }
 function run(...args: string[]) {
   const r = call('-g', 'top', ...args);
@@ -112,6 +115,143 @@ describe('council CLI without inference services', () => {
     ])
       expect(call(...args, 'question').status).toBe(1);
     expect(readdirSync(cwd)).toEqual(['counselors']);
+  });
+
+  it('saves roles only for council, supports overrides and skips the chair on agreement', () => {
+    const setup = command(
+      'groups',
+      'add',
+      'top',
+      '-t',
+      ids.join(','),
+      '--answer-only',
+      ids[3],
+      '--chair',
+      'reviewer',
+    );
+    expect(setup.status, setup.stderr).toBe(0);
+    const list = command('groups', 'list').stdout;
+    expect(list).toContain('Chair: reviewer');
+    expect(list).toContain(`Answer only: ${ids[3]}`);
+    writeFileSync(
+      join(cwd, '.counselors.json'),
+      JSON.stringify({ councils: { top: { chair: ids[1] } } }),
+    );
+    expect(run().plan).toMatchObject({
+      chair: 'reviewer',
+      answerOnly: [ids[3]],
+      voters: ids.slice(0, 3),
+      totalCalls: 8,
+    });
+    expect(run('--chair', 'none').plan.totalCalls).toBe(7);
+    expect(run('--judge', 'reviewer').plan.totalCalls).toBe(5);
+    expect(run('--chair', 'host').plan.totalCalls).toBe(7);
+    expect(call('-g', 'top', 'Question', '--max-calls', '7').status).toBe(1);
+    expect(existsSync(log)).toBe(false);
+    const r = run('Question', '--max-calls', '8');
+    expect(r).toMatchObject({
+      status: 'success',
+      consensus: ids[3],
+      launchedCalls: 7,
+    });
+    expect(r.ranking[0]).toMatchObject({ author: ids[3], firsts: 3, count: 3 });
+    expect(
+      r.ranking.slice(1).every((row: { count: number }) => row.count === 2),
+    ).toBe(true);
+    expect(readFileSync(join(r.outputDir, 'synthesis.md'), 'utf8')).toBe(
+      'choice 3 @private.txt',
+    );
+    expect(calls().map((e) => e.stage)).toEqual([
+      'answer',
+      'answer',
+      'answer',
+      'answer',
+      'vote',
+      'vote',
+      'vote',
+    ]);
+    expect(
+      calls()
+        .filter((e) => e.stage === 'vote')
+        .every(
+          (e) =>
+            e.i !== 3 &&
+            e.text.includes('choice 3') &&
+            !e.text.includes(`choice ${e.i}`),
+        ),
+    ).toBe(true);
+    expect(run('--from', r.outputDir).plan.totalCalls).toBe(4);
+    const regular = command('run', '-g', 'top', '--dry-run', 'Question');
+    expect(regular.status).toBe(0);
+    for (const id of ids) expect(regular.stdout).toContain(id);
+    expect(regular.stdout).not.toContain('Final comparison');
+    expect(calls()).toHaveLength(7);
+  });
+
+  it('uses a blind chair for ties, or hands the same evidence to the host with no extra call', () => {
+    configure('', true);
+    const r = run(
+      'Question',
+      '--answer-only',
+      ids[3],
+      '--chair',
+      'reviewer',
+      '--max-calls',
+      '8',
+    );
+    expect(r.launchedCalls).toBe(8);
+    expect(r.synthesis.report.toolId).toBe('reviewer');
+    expect(r.ranking.every((row: { rank: number }) => row.rank === 1)).toBe(
+      true,
+    );
+    const last = calls().at(-1)!;
+    expect(last.i).toBe(4);
+    expect(last.text).toContain('Evidence here');
+    expect(last.text).not.toMatch(/secret-|reviewer|@|\.stderr/);
+    const h = run(
+      '--from',
+      r.outputDir,
+      '--chair',
+      'host',
+      '--answer-only',
+      ids[3],
+      '--max-calls',
+      '3',
+    );
+    expect(h.status).toBe('awaiting-host');
+    expect(h.launchedCalls).toBe(3);
+    expect(calls()).toHaveLength(11);
+    expect(h.synthesis).toBeUndefined();
+    expect(existsSync(join(h.outputDir, 'synthesis.md'))).toBe(false);
+    const prompt = readFileSync(h.handoff.file, 'utf8');
+    expect(prompt).not.toMatch(/secret-|reviewer|@|\.stderr/);
+    expect(prompt).toContain('Evidence here');
+    expect(prompt).toContain('Reviews of A');
+    expect(prompt).toContain('Question');
+    expect(Buffer.byteLength(prompt)).toBe(h.handoff.context.usedBytes);
+  });
+
+  it('requires full evidence before skipping the chair', () => {
+    const r = run('Q'.repeat(4000), '--chair', 'host', '--max-calls', '8');
+    expect(r.status).toBe('awaiting-host');
+    expect(r.handoff.context.questionTruncated).toBe(true);
+    expect(r.consensus).toBeUndefined();
+    expect(r.launchedCalls).toBe(8);
+  });
+
+  it('rejects ambiguous or incomplete roles before dispatch', () => {
+    for (const args of [
+      ['--answer-only', 'absent'],
+      ['--answer-only', ids.slice(0, 3).join(',')],
+      ['--answer-only', ids[0], '--chair', ids[0]],
+      ['--chair', 'missing'],
+      ['--chair', 'host', '--synthesize', 'reviewer'],
+      ['--chair', 'host', '--judge', 'reviewer'],
+    ])
+      expect(call('-g', 'top', 'Q', '--max-calls', '9', ...args).status).toBe(
+        1,
+      );
+    expect(existsSync(log)).toBe(false);
   });
 
   it('runs the five-call plan from a file and never exposes author labels to the combined judge', () => {

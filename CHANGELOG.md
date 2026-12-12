@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Plan a `council` vote without spending quota. Approve a maximum number of CLI invocations with `--max-calls` or reuse a saved round with `--from`.
 - Collect blind peer scores in balanced random order, inspect the local tally and optionally ask a final writer for a synthesis. Use `--judge` for a single combined review.
+- Save a chair and answer-only members per group. Accept unanimous full-answer decisions locally, send unresolved votes to a designated chair or prepare a blind handoff with `--chair host`. Report actual CLI launches alongside the planned maximum.
 
 ## 0.8.0
 

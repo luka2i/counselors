@@ -5,6 +5,11 @@ import { SAFE_ID_RE } from '../constants.js';
 import { stricterReadOnly } from '../core/config.js';
 import { parseWeights } from '../core/council.js';
 import {
+  councilRoles,
+  groupRoles,
+  type RoleOptions,
+} from '../core/council-roles.js';
+import {
   type CouncilPlan,
   runCouncil,
   savedAnswers,
@@ -18,7 +23,7 @@ import {
   resolveTools,
 } from './_run-shared.js';
 
-interface Options {
+interface Options extends RoleOptions {
   group?: string;
   tools?: string;
   from?: string;
@@ -39,7 +44,17 @@ function describe(plan: CouncilPlan) {
     `Up to ${plan.totalCalls} CLI invocation${plan.totalCalls === 1 ? '' : 's'} (answers ${plan.answerCalls}, ballots ${plan.ballotCalls}, separate synthesis ${plan.synthesisCalls}).`,
     plan.judge
       ? `${plan.judge} will review all answers and synthesize in one call.`
-      : 'Each member will receive excerpts of all other answers.',
+      : `Each voter receives the other answers. Voters: ${plan.voters.join(', ')}.`,
+    ...(plan.answerOnly?.length
+      ? [`Answer only: ${plan.answerOnly.join(', ')}.`]
+      : []),
+    ...(plan.chair
+      ? [
+          plan.chair === 'host'
+            ? 'If unresolved, prepare chair.md for the caller without another invocation.'
+            : `If unresolved, send anonymous answers and votes to ${plan.chair}.`,
+        ]
+      : []),
     ...(plan.synthesizer ? [`Final recipient: ${plan.synthesizer}.`] : []),
     `Review prompt limit: ${plan.budgetBytes} bytes each. CLI invocations and bytes do not cap provider tokens or cost.`,
   ].join('\n');
@@ -55,6 +70,17 @@ async function council(promptArg: string | undefined, opts: Options) {
     ![opts.group, opts.tools].some((s) => s?.split(',').some((x) => x.trim()))
   )
     throw new Error('Choose council members with --tools or --group.');
+  if (
+    opts.judge !== undefined &&
+    (opts.answerOnly !== undefined || opts.chair !== undefined)
+  )
+    throw new Error(
+      '--judge cannot be combined with --answer-only or --chair.',
+    );
+  if (opts.chair !== undefined && opts.synthesize !== undefined)
+    throw new Error(
+      'Choose --chair for disagreements or --synthesize for an unconditional final writer.',
+    );
   if (opts.judge !== undefined && opts.synthesize !== undefined)
     throw new Error('--judge already includes synthesis. Omit --synthesize.');
   if (
@@ -84,17 +110,41 @@ async function council(promptArg: string | undefined, opts: Options) {
       '  The single judge is also an author and will score its own answer.\n',
     );
   }
+  const { chair, answerOnly } =
+    opts.judge !== undefined
+      ? {}
+      : councilRoles(
+          config,
+          members,
+          {
+            ...opts,
+            chair: opts.synthesize !== undefined ? 'none' : opts.chair,
+          },
+          groupRoles(config, opts.group),
+        );
+  const voters = opts.judge
+    ? [opts.judge]
+    : members.filter((id) => !answerOnly?.includes(id));
+  const finalWriter = opts.synthesize ?? (chair === 'host' ? undefined : chair);
+  if (
+    !opts.from &&
+    ((chair === 'host' && names.includes('chair')) ||
+      ((chair || opts.judge) && names.includes('synthesis')))
+  )
+    throw new Error('A profile name conflicts with a council output file.');
+  if (opts.synthesize && answerOnly?.includes(opts.synthesize))
+    throw new Error('An answer-only profile cannot be the final writer.');
   const requested = resolveReadOnlyPolicy(opts.readOnly, config);
   if (!requested) return;
   const policy = stricterReadOnly(
     stricterReadOnly(requested, config.defaults.readOnly),
     'bestEffort',
   );
-  for (const id of new Set([...members, opts.judge, opts.synthesize])) {
+  for (const id of new Set([...members, opts.judge, finalWriter])) {
     if (id === undefined) continue;
     if (!SAFE_ID_RE.test(id) || !Object.hasOwn(config.tools, id))
       throw new Error('Choose a configured council profile.');
-    if (!opts.from || !opts.judge || id === opts.judge) {
+    if (!opts.from || voters.includes(id) || id === finalWriter) {
       eligibleToolIds(config, [id], policy);
       const tool = config.tools[id];
       resolveAdapter(id, tool).validateRestrictedFlags?.(tool.extraFlags ?? []);
@@ -106,11 +156,14 @@ async function council(promptArg: string | undefined, opts: Options) {
   if (budgetBytes < 2048)
     throw new Error('Council requires maxContextKb of at least 2.');
   const answerCalls = opts.from ? 0 : members.length;
-  const ballotCalls = opts.judge ? 1 : members.length;
-  const synthesisCalls = opts.synthesize ? 1 : 0;
+  const ballotCalls = voters.length;
+  const synthesisCalls = finalWriter ? 1 : 0;
   const totalCalls = answerCalls + ballotCalls + synthesisCalls;
   const plan: CouncilPlan = {
     members,
+    voters,
+    chair,
+    answerOnly,
     weights,
     budgetBytes,
     from: opts.from,
@@ -175,9 +228,20 @@ async function council(promptArg: string | undefined, opts: Options) {
         `#${row.rank} ${row.author} — ${row.score}/100, first-place votes ${row.firsts}`,
       );
     if (result.reason) info(result.reason);
-    info(`Council ${result.status}: ${outputDir}`);
+    if (result.handoff)
+      info(
+        `Awaiting host synthesis. Read ${result.handoff.file} in a fresh context.`,
+      );
+    if (result.consensus)
+      info(
+        `Consensus on ${result.consensus}. Saved synthesis.md without calling the chair.`,
+      );
+    info(
+      `Council ${result.status} (${result.launchedCalls}/${plan.totalCalls} CLI invocations): ${outputDir}`,
+    );
   }
-  if (result.status !== 'success') process.exitCode = 1;
+  if (result.status !== 'success' && result.status !== 'awaiting-host')
+    process.exitCode = 1;
 }
 
 export function registerCouncilCommand(program: Command) {
@@ -196,6 +260,14 @@ export function registerCouncilCommand(program: Command) {
     .option(
       '--judge <profile>',
       'One blind reviewer scores and synthesizes all answers in a single call instead of peer voting',
+    )
+    .option(
+      '--answer-only <ids>',
+      'Authors to exclude from peer voting, separated by commas',
+    )
+    .option(
+      '--chair <profile|host|none>',
+      'Resolve disagreements with a profile, leave chair.md for the caller, or skip',
     )
     .option(
       '--synthesize <profile>',

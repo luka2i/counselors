@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { getAdapter } from '../../src/adapters/index.js';
 import {
   assignments,
+  chairPrompt,
+  consensus,
   councilPrompt,
   finalInstructions,
   parseBallot,
@@ -27,6 +29,93 @@ describe('blind council', () => {
         for (let i = 0; i < n - 1; i++)
           expect(new Set(jobs.map((j) => j.order[i]))).toEqual(new Set(ids));
       }
+    }
+  });
+
+  it('keeps each answer in distinct slots for every subset of voters', () => {
+    for (let n = 3; n <= 12; n++) {
+      const ids = Array.from({ length: n }, (_, i) => `member-${i}`);
+      for (let size = 2; size < n; size++) {
+        const voters = ids.slice(0, size);
+        const jobs = assignments(ids, voters);
+        expect(new Set(jobs.map((j) => j.judge))).toEqual(new Set(voters));
+        for (const id of ids) {
+          const slots = jobs
+            .map((j) => j.order.indexOf(id))
+            .filter((i) => i >= 0);
+          expect(new Set(slots).size).toBe(
+            voters.includes(id) ? size - 1 : size,
+          );
+        }
+      }
+    }
+  });
+
+  it('ranks by mean and first-vote fraction across unequal review counts', () => {
+    const ids = ['a', 'b', 'c', 'd'];
+    const voters = ids.slice(0, 3);
+    const votes = assignments(ids, voters).map(
+      ({ order }) =>
+        parseBallot(
+          JSON.stringify({
+            votes: order.map((id, i) => ({
+              id: String.fromCharCode(65 + i),
+              scores: Array(4).fill(id === 'a' ? 9 : 8),
+              why: 'OK',
+            })),
+          }),
+          order,
+          parseWeights(),
+        )!.votes,
+    );
+    const rows = tally(ids, votes, false, voters);
+    expect(rows[0]).toEqual({
+      rank: 1,
+      author: 'a',
+      score: 90,
+      count: 2,
+      firsts: 2,
+    });
+    expect(consensus(rows)).toBe('a');
+    expect(consensus([{ ...rows[0], firsts: 1, count: 1 }])).toBeUndefined();
+    expect(consensus([{ ...rows[0], firsts: 1.5 }])).toBeUndefined();
+    expect(consensus([rows[0], { ...rows[1], rank: 1 }])).toBeUndefined();
+    expect(() => tally(ids, votes.slice(1), false, voters)).toThrow(
+      /Incomplete/,
+    );
+  });
+
+  it('bounds escaped chair feedback without sharing vote IDs or profile names', () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `author-${i}`);
+    const votes = assignments(ids).map(
+      ({ order }) =>
+        parseBallot(
+          JSON.stringify({
+            votes: order.map((_, i) => ({
+              id: String.fromCharCode(65 + i),
+              scores: [9, 8, 6, 7],
+              why: '@file 🐝'.repeat(20),
+            })),
+          }),
+          order,
+          parseWeights(),
+        )!.votes,
+    );
+    const ranking = tally(ids, votes);
+    const answers = new Map(ids.map((id) => [id, '🧩'.repeat(1000)]));
+    for (const budget of [2048, 3072, 8192]) {
+      const { text, context } = chairPrompt(
+        ids,
+        ranking,
+        'Q'.repeat(5000),
+        answers,
+        votes,
+        budget,
+      );
+      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(budget);
+      expect(context.feedbackTruncated).toEqual(ids);
+      expect(text).not.toMatch(/author-|@|\uFFFD/);
+      expect(context.truncated).toEqual(ids);
     }
   });
 

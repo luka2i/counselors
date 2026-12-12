@@ -5,6 +5,7 @@ import { CONFIG_FILE, CONFIG_FILE_MODE } from '../constants.js';
 import {
   type Config,
   ConfigSchema,
+  type CouncilRoles,
   type ReadOnlyLevel,
   type ToolConfig,
 } from '../types.js';
@@ -95,6 +96,7 @@ export function mergeConfigs(
     defaults: { ...global.defaults },
     tools: { ...global.tools },
     groups: { ...global.groups },
+    ...(global.councils && { councils: global.councils }),
   };
 
   if (project) {
@@ -140,6 +142,32 @@ export function defaultToolIds(config: Config): string[] {
   return Object.keys(config.tools).filter((id) => !config.tools[id].optIn);
 }
 
+// Group membership and council roles live separately so ordinary runs
+// keep the original string[] format. Only user config may name recipients.
+function updateRoles(
+  config: Config,
+  rename: (id: string) => string | undefined,
+): Config {
+  if (!config.councils) return config;
+  const councils: Record<string, CouncilRoles> = Object.create(null);
+  for (const [name, roles] of Object.entries(config.councils)) {
+    if (!Object.hasOwn(config.groups, name)) continue;
+    const chair =
+      roles.chair === 'host'
+        ? 'host'
+        : roles.chair
+          ? rename(roles.chair)
+          : undefined;
+    const answerOnly = roles.answerOnly?.flatMap((id) => rename(id) ?? []);
+    if (chair || answerOnly?.length)
+      councils[name] = {
+        ...(chair && { chair }),
+        ...(answerOnly?.length && { answerOnly }),
+      };
+  }
+  return { ...config, councils };
+}
+
 export function removeToolFromConfig(config: Config, id: string): Config {
   const tools = { ...config.tools };
   delete tools[id];
@@ -151,7 +179,9 @@ export function removeToolFromConfig(config: Config, id: string): Config {
       .filter(([, ids]) => (ids as string[]).length > 0),
   );
 
-  return { ...config, tools, groups };
+  return updateRoles({ ...config, tools, groups }, (t) =>
+    t === id ? undefined : t,
+  );
 }
 
 export function renameToolInConfig(
@@ -170,7 +200,18 @@ export function renameToolInConfig(
     ]),
   );
 
-  return { ...config, tools, groups };
+  if (
+    ['host', 'none'].includes(newId) &&
+    Object.values(config.councils ?? {}).some(
+      (r) => r.chair === oldId && oldId !== 'host',
+    )
+  )
+    throw new Error(
+      'Choose a different name for a chair profile. "host" and "none" are reserved chair modes.',
+    );
+  return updateRoles({ ...config, tools, groups }, (t) =>
+    t === oldId ? newId : t,
+  );
 }
 
 export function getConfiguredTools(config: Config): string[] {
@@ -181,17 +222,24 @@ export function addGroupToConfig(
   config: Config,
   name: string,
   toolIds: string[],
+  roles?: CouncilRoles,
 ): Config {
-  return {
-    ...config,
-    groups: { ...config.groups, [name]: [...toolIds] },
-  };
+  const updated = removeGroupFromConfig(config, name);
+  updated.groups = { ...updated.groups, [name]: [...toolIds] };
+  if (roles?.chair || roles?.answerOnly?.length)
+    updated.councils = { ...updated.councils, [name]: roles };
+  return updated;
 }
 
 export function removeGroupFromConfig(config: Config, name: string): Config {
   const groups = { ...config.groups };
   delete groups[name];
-  return { ...config, groups };
+  const updated = { ...config, groups };
+  if (config.councils) {
+    updated.councils = { ...config.councils };
+    delete updated.councils[name];
+  }
+  return updated;
 }
 
 export function getConfiguredGroups(config: Config): string[] {

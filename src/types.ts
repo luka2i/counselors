@@ -34,6 +34,12 @@ export const ToolConfigSchema = z.object({
 
 export type ToolConfig = z.infer<typeof ToolConfigSchema>;
 
+const CouncilRolesSchema = z.strictObject({
+  chair: z.string().optional(),
+  answerOnly: z.array(z.string()).optional(),
+});
+export type CouncilRoles = z.infer<typeof CouncilRolesSchema>;
+
 export const ConfigSchema = z.object({
   version: z.literal(1),
   defaults: z
@@ -49,6 +55,7 @@ export const ConfigSchema = z.object({
     .prefault({}),
   tools: z.record(z.string(), ToolConfigSchema).default({}),
   groups: z.record(z.string(), z.array(z.string())).default({}),
+  councils: z.record(z.string(), CouncilRolesSchema).optional(),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
