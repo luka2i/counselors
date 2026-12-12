@@ -1,10 +1,10 @@
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { Command } from 'commander';
 import { getExecutionBoilerplate } from '../core/boilerplate.js';
 import { parseDurationMs } from '../core/cleanup.js';
+import { prepareComparison, saveReview } from '../core/comparison.js';
 import { stricterReadOnly } from '../core/config.js';
 import { reviewContext } from '../core/context.js';
-import { safeWriteFile } from '../core/fs-utils.js';
 import { describeBranch } from '../core/git-diff.js';
 import { runLoop } from '../core/loop.js';
 import { generateSlug } from '../core/prompt-builder.js';
@@ -69,6 +69,10 @@ export function registerLoopCommand(program: Command): void {
       '--retry-delay <duration>',
       'Initial retry delay, e.g. 2s (doubles up to 60s)',
     )
+    .option(
+      '--synthesize <profile>',
+      'Send successful response excerpts to this profile for one final comparison',
+    )
     .option('--read-only <level>', 'Read-only policy: strict, best-effort, off')
     .option(
       '--round-delay <duration>',
@@ -106,6 +110,7 @@ export function registerLoopCommand(program: Command): void {
         diff?: string;
         base?: string;
         readOnly?: string;
+        synthesize?: string;
         retries?: string;
         retryDelay?: string;
         rounds?: string;
@@ -222,6 +227,13 @@ export function registerLoopCommand(program: Command): void {
       }
 
       const toolIds = eligibleToolIds(config, resolved.toolIds, readOnlyPolicy);
+
+      const comparison = prepareComparison(
+        opts.synthesize,
+        config,
+        toolIds,
+        readOnlyPolicy,
+      );
 
       // Attach context after any prompt-writing phase so it cannot be lost.
       const review = reviewContext(cwd, opts, config.defaults.maxContextKb);
@@ -421,6 +433,7 @@ export function registerLoopCommand(program: Command): void {
           cwd,
         );
         info(formatDryRun(invocations));
+        if (comparison) info(comparison.description);
         if (review.branchDiff) info(describeBranch(review.branchDiff));
         if (retry.retries)
           info(
@@ -438,6 +451,7 @@ export function registerLoopCommand(program: Command): void {
         return;
       }
 
+      if (comparison) process.stderr.write(`  ${comparison.description}\n`);
       // Create output directory
       const { outputDir, promptFilePath } = createOutputDir(
         opts,
@@ -457,6 +471,7 @@ export function registerLoopCommand(program: Command): void {
 
       try {
         const loopResult = await runLoop({
+          onReportText: comparison?.capture,
           retry,
           roundDelayMs,
           onRoundDelay: (ms, round) => {
@@ -475,6 +490,7 @@ export function registerLoopCommand(program: Command): void {
           durationMs,
           convergenceThreshold,
           onRoundStart: (round) => {
+            comparison?.clear();
             reporter.roundStarted(round, totalRoundsLabel);
           },
           onProgress: (event) => {
@@ -499,7 +515,6 @@ export function registerLoopCommand(program: Command): void {
           outputDir,
           review.branchDiff,
         );
-        safeWriteFile(resolve(outputDir, 'final-notes.md'), finalNotes);
 
         // Build manifest
         const manifest: RunManifest = {
@@ -516,9 +531,14 @@ export function registerLoopCommand(program: Command): void {
           preset: preset?.name,
         };
 
-        safeWriteFile(
-          resolve(outputDir, 'run.json'),
-          JSON.stringify(manifest, null, 2),
+        await saveReview(
+          manifest,
+          outputDir,
+          finalNotes,
+          comparison,
+          retry,
+          durationMs === undefined ? Infinity : runStart + durationMs,
+          loopResult.outcome === 'aborted',
         );
 
         reporter.printSummary(manifest, { json: opts.json });

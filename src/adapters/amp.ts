@@ -102,7 +102,9 @@ export class AmpAdapter extends BaseAdapter {
     const stdinContent =
       req.prompt +
       deepSafetyPrompt +
-      '\n\nUse the oracle tool to provide deeper reasoning and analysis on the most complex or critical aspects of this review.';
+      (req.synthesis
+        ? ''
+        : '\n\nUse the oracle tool to provide deeper reasoning and analysis on the most complex or critical aspects of this review.');
 
     return {
       cmd: req.binary ?? 'amp',

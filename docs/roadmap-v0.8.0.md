@@ -1,6 +1,6 @@
 # Counselors v0.8.0 plan
 
-The first change is in this branch. The other two are proposals. The [fork review](fork-review-2026-12-12.md) explains which implementations informed the plan.
+All three changes are in the development branch. See the [preview commands](../README.md#automatic-model-catalogs-in-the-v080-preview) to try them. The [fork review](fork-review-2026-12-12.md) explains which implementations informed the plan.
 
 ## 1. Refresh model catalogs during setup
 
@@ -13,7 +13,7 @@ The first change is in this branch. The other two are proposals. The [fork revie
 
 ## 2. Review committed changes against a base branch
 
-**Proposed next.** Today `--context .` gathers staged and unstaged changes. A clean checkout after a push can leave a reviewer with an empty diff. Add explicit `--diff branch --base origin/main` to review what HEAD introduced since the merge base. Preserve today's default scope. A feature branch's tracking ref often points at the very commit being reviewed.
+**In review.** In v0.7.0, `--context .` gathers staged and unstaged changes. A clean checkout after a push can leave a reviewer with an empty diff. Use explicit `--diff branch --base origin/main` to review what HEAD introduced since the merge base. Preserve today's default scope. A feature branch's tracking ref often points at the very commit being reviewed.
 
 - Share the same context builder across run and loop. Show the selected base and resolved commit IDs in the report. Never fetch, switch branches or widen tool permissions implicitly.
 - Resolve the base to a commit with argument-safe Git calls. Reject invalid revisions. Disable external diff drivers and text conversion. Apply the existing context budget and report truncation.
@@ -21,11 +21,11 @@ The first change is in this branch. The other two are proposals. The [fork revie
 
 ## 3. Make a final comparison optional
 
-**Proposed after branch review.** Keep the existing structural Markdown summary free of model calls. An explicit reviewer profile could write a separate comparison of points of agreement, disagreements and evidence from successful responses.
+**In review.** The existing Markdown summary remains local. With `--synthesize <profile>`, the selected reviewer writes a separate comparison of agreement, disagreements and evidence from the last round’s successful responses.
 
 - Show which profile will receive the reports. Never send local results to a hosted model implicitly. Treat report text as untrusted input and pass bounded text only.
 - Apply the requested read-only policy, timeout and cost controls. Keep original responses and summary available if synthesis fails. Record the extra call separately.
-- Test missing, failed, conflicting, oversized and instruction-like responses. Skip the extra request if there is nothing to compare.
+- Test missing, failed, conflicting, oversized and instruction-like responses. Skip the extra request if fewer than two responses fit the budget.
 
 ## Later candidates
 

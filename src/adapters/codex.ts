@@ -35,7 +35,7 @@ export class CodexAdapter extends BaseAdapter {
     const local = req.extraFlags?.includes('--oss');
     args.push(
       '-c',
-      local ? 'web_search=disabled' : 'web_search=live',
+      local || req.synthesis ? 'web_search=disabled' : 'web_search=live',
       '--skip-git-repo-check',
     );
 
@@ -43,7 +43,7 @@ export class CodexAdapter extends BaseAdapter {
       args.push(...req.extraFlags);
     }
 
-    if (local) {
+    if (local || req.synthesis) {
       // Local models receive the prompt directly and can use Codex tools for repository context.
       args.push('-');
       return {

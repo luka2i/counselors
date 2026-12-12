@@ -73,6 +73,7 @@ export function expandDuplicateToolIds(
 // ── Tool resolution ──
 
 export interface ToolOpts {
+  synthesize?: string;
   tools?: string;
   group?: string;
   dryRun?: boolean;
@@ -178,6 +179,12 @@ export async function resolveTools(
     toolIds = selected;
   }
 
+  // Only accept explicitly saved profiles, never synthetic duplicate IDs.
+  if (
+    opts.synthesize !== undefined &&
+    !Object.hasOwn(config.tools, opts.synthesize)
+  )
+    throw new Error('Choose a configured profile for --synthesize.');
   // Expand duplicates (e.g. --tools claude,claude,claude)
   const expanded = expandDuplicateToolIds(toolIds, config);
   toolIds = expanded.toolIds;
@@ -314,7 +321,13 @@ export interface OutputDirResult {
 }
 
 export function createOutputDir(
-  opts: { file?: string; outputDir?: string; context?: string; diff?: string },
+  opts: {
+    file?: string;
+    outputDir?: string;
+    context?: string;
+    diff?: string;
+    synthesize?: string;
+  },
   slug: string,
   promptContent: string,
   cwd: string,
@@ -324,7 +337,7 @@ export function createOutputDir(
 
   // A combined prompt needs its own file, even when the input already
   // lives in a run directory. Never append context to the source file.
-  if (opts.file && !opts.context && !opts.diff) {
+  if (opts.file && !opts.context && !opts.diff && !opts.synthesize) {
     const absFile = resolve(cwd, opts.file);
     const fileDir = dirname(absFile);
     const resolvedBase = resolve(cwd, baseDir);

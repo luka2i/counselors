@@ -109,7 +109,7 @@ For interactive setup, use `counselors init` without `--auto`. The `counselors t
 
 ### Automatic model catalogs in the v0.8.0 preview
 
-The [v0.8.0 plan](docs/roadmap-v0.8.0.md) starts with model discovery. The examples below use a build from this branch. The latest stable release, v0.7.0, already queries Grok Build, Antigravity and OpenCode.
+The [v0.8.0 preview](docs/roadmap-v0.8.0.md) includes model discovery, [branch reviews](#review-committed-changes-in-the-v080-preview) and [optional comparisons](#opt-in-to-a-final-comparison-in-the-v080-preview). The examples below use a build from this branch. The latest stable release, v0.7.0, already queries Grok Build, Antigravity and OpenCode.
 
 ```bash
 npm ci
@@ -257,6 +257,22 @@ counselors loop -t codex-gpt-6.2-sol -f review.md --rounds 3 --round-delay 30s -
 - Delays start at two seconds and double up to 60 seconds. Use `--retry-delay` with a positive retry count to change the first delay. A `Retry-After` header on its own line can extend the wait. If it requires more than 60 seconds or the wait would use up the remaining timeout, Counselors stops retrying. With retries enabled, the tool report includes `attempts` counting the initial request.
 - `--round-delay` adds a pause before each subsequent round, up to 24 hours. It defaults to zero. The pause counts toward `--duration`. Press Ctrl+C to cancel a wait.
 
+### Opt in to a final comparison in the v0.8.0 preview
+
+Use `--synthesize <profile>` with `run` or `loop` to ask one saved profile to compare successful answers. The reviewer can be one of the original profiles. Preview the destination first. Replace the profile IDs with your own.
+
+```bash
+node dist/cli.js run -t claude-default,codex-gpt-6.2-sol -f review.md --synthesize codex-gpt-6.2-sol --dry-run
+node dist/cli.js loop -t ollama-demo,studio-demo -f review.md --rounds 2 --synthesize studio-demo --dry-run
+```
+
+**Check the recipient before removing `--dry-run`.** Choosing a hosted reviewer sends it excerpts that can include local answers and private code. For a local workflow, select local profiles for the original reviews and the comparison. The extra invocation can consume quota. With no `--synthesize` flag, only the existing local summaries are generated.
+
+- Counselors compares nonempty, successful answers from the last round only. It skips the extra call if fewer than two responses fit, the loop stops due to cancellation, or the time budget expires.
+- The prompt contains instructions and labelled excerpts captured in memory. The comparison uses a fresh temporary working directory. Counselors never expands file references from report text. The selected CLI still controls its own tool access.
+- The serialized prompt shares `maxContextKb` across reviewers with a maximum of 1 MiB. The profile timeout, read-only policy and retry settings apply. A loop also limits the comparison to its remaining duration.
+- Check `synthesis.status` in `run.json` separately from `tools`. The `sources` and `truncated` arrays identify the excerpts used. The nested `report` records the extra invocation, output path and any available cost. A failed comparison leaves the original answers and local summary available.
+
 ## Results and automation
 
 By default, each run gets a timestamped directory under `./agents/counselors/`. Use `--output-dir` to choose a dedicated base directory.
@@ -265,6 +281,7 @@ By default, each run gets a timestamped directory under `./agents/counselors/`. 
 | --- | --- |
 | `run.json` | Tool IDs, statuses, durations, word counts, and paths. Loops also include `rounds` and `totalRounds`. |
 | `<profile>.md` and `<profile>.stderr` | The CLI’s stdout and diagnostics. Some CLIs include loading progress in stdout. |
+| `synthesis/<profile>.md` | Optional comparison in the v0.8.0 preview. Check `synthesis.status` before using it. |
 | `summary.md` | Single-run status and extracted headings. Counselors builds this locally without another model call. |
 | `round-N/` and `final-notes.md` | Each round has a prompt, tool reports, and `round-notes.md`. The final notes cover all rounds. |
 

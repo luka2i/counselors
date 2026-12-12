@@ -26,6 +26,7 @@ export interface ProgressEvent {
 }
 
 export interface DispatchOptions {
+  synthesis?: boolean;
   retry?: RetryPolicy;
   deadlineMs?: number;
   config: Config;
@@ -69,6 +70,7 @@ export async function dispatch(
       const toolTimeoutMs = toolTimeout * 1000;
 
       const req: RunRequest = {
+        ...(options.synthesis ? { synthesis: true } : {}),
         prompt: toolConfig.inlinePriorOutputs
           ? (options.textOnlyPrompt ?? promptContent)
           : promptContent,
@@ -97,7 +99,14 @@ export async function dispatch(
           }
           const invocation = adapter.buildInvocation(req);
           debug(`Dispatching ${id}`);
-          return execute(invocation, remaining, (pid) => {
+          // Ordinary rounds may finish past --duration. The optional final
+          // comparison must fit into the remaining loop budget.
+          const timeout = options.synthesis
+            ? Math.min(remaining, (options.deadlineMs ?? Infinity) - Date.now())
+            : remaining;
+          if (options.synthesis && timeout <= 0)
+            throw new Error('No time left for the comparison.');
+          return execute(invocation, timeout, (pid) => {
             onProgress?.({ toolId: id, event: 'started', pid });
           });
         },

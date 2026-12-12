@@ -130,6 +130,19 @@ export function formatTestResults(results: TestResult[]): string {
 }
 
 export function formatRunSummary(manifest: RunManifest): string {
+  const summary = formatReviews(manifest);
+  const comparison = manifest.synthesis;
+  if (!comparison) return summary;
+  const { report, status, reason, toolId } = comparison;
+  const path =
+    status === 'success' && report
+      ? `\n  ${clickablePath(report.outputFile)}`
+      : '';
+  const cost = report?.cost ? ` ($${report.cost.cost_usd.toFixed(2)})` : '';
+  return `${summary}\nFinal comparison by ${toolId} — ${status}${cost}${reason ? `. ${reason}` : ''}${path}\n`;
+}
+
+function formatReviews(manifest: RunManifest): string {
   if (manifest.rounds && manifest.rounds.length > 0) {
     return formatMultiRoundSummary(manifest);
   }

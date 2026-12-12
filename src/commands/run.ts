@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import type { Command } from 'commander';
+import { prepareComparison, saveReview } from '../core/comparison.js';
 import { dispatch } from '../core/dispatcher.js';
-import { safeWriteFile } from '../core/fs-utils.js';
 import { describeBranch } from '../core/git-diff.js';
 import { generateSlug } from '../core/prompt-builder.js';
 import { eligibleToolIds } from '../core/read-only.js';
@@ -47,6 +47,10 @@ export function registerRunCommand(program: Command): void {
       '--retry-delay <duration>',
       'Initial retry delay, e.g. 2s (doubles up to 60s)',
     )
+    .option(
+      '--synthesize <profile>',
+      'Send successful response excerpts to this profile for one final comparison',
+    )
     .option('--read-only <level>', 'Read-only policy: strict, best-effort, off')
     .option('--dry-run', 'Show what would be dispatched without running')
     .option('--json', 'Output manifest as JSON')
@@ -62,6 +66,7 @@ export function registerRunCommand(program: Command): void {
           diff?: string;
           base?: string;
           readOnly?: string;
+          synthesize?: string;
           retries?: string;
           retryDelay?: string;
           dryRun?: boolean;
@@ -87,6 +92,13 @@ export function registerRunCommand(program: Command): void {
           readOnlyPolicy,
         );
 
+        const comparison = prepareComparison(
+          opts.synthesize,
+          config,
+          toolIds,
+          readOnlyPolicy,
+        );
+
         // Resolve prompt
         const prompt = await resolvePrompt(promptArg, opts, cwd, config);
         if (!prompt) return;
@@ -106,6 +118,7 @@ export function registerRunCommand(program: Command): void {
             cwd,
           );
           info(formatDryRun(invocations));
+          if (comparison) info(comparison.description);
           if (prompt.branchDiff) info(describeBranch(prompt.branchDiff));
           if (retry.retries)
             info(
@@ -114,6 +127,7 @@ export function registerRunCommand(program: Command): void {
           return;
         }
 
+        if (comparison) process.stderr.write(`  ${comparison.description}\n`);
         // Create output directory
         const { outputDir, promptFilePath } = createOutputDir(
           opts,
@@ -132,6 +146,7 @@ export function registerRunCommand(program: Command): void {
         let reports: ToolReport[];
         try {
           reports = await dispatch({
+            onReportText: comparison?.capture,
             retry,
             config,
             toolIds,
@@ -162,13 +177,13 @@ export function registerRunCommand(program: Command): void {
           tools: reports,
         };
 
-        // Write manifest + synthesis
-        safeWriteFile(
-          resolve(outputDir, 'run.json'),
-          JSON.stringify(manifest, null, 2),
+        await saveReview(
+          manifest,
+          outputDir,
+          synthesize(manifest, outputDir),
+          comparison,
+          retry,
         );
-        const summary = synthesize(manifest, outputDir);
-        safeWriteFile(resolve(outputDir, 'summary.md'), summary);
 
         // Output
         reporter.printSummary(manifest, { json: opts.json });

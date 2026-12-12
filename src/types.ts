@@ -45,6 +45,7 @@ export type Config = z.infer<typeof ConfigSchema>;
 // ── Runtime types ──
 
 export interface RunRequest {
+  synthesis?: boolean;
   prompt: string;
   promptFilePath: string;
   toolId: string;
@@ -170,7 +171,18 @@ export interface BranchDiff {
   truncated: boolean;
 }
 
+export interface SynthesisReport {
+  toolId: string;
+  sources: string[];
+  truncated: string[];
+  round?: number;
+  status: ToolReport['status'];
+  report?: ToolReport;
+  reason?: string;
+}
+
 export interface RunManifest {
+  synthesis?: SynthesisReport;
   branchDiff?: BranchDiff;
   timestamp: string;
   slug: string;

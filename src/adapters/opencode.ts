@@ -51,7 +51,11 @@ export class OpenCodeAdapter extends ReviewAgent {
       args: ['run', '--pure', ...flags],
       stdin: req.prompt,
       cwd: req.cwd,
-      env: restricted ? { OPENCODE_PERMISSION: permissions } : undefined,
+      env: req.synthesis
+        ? { OPENCODE_PERMISSION: JSON.stringify({ '*': 'deny' }) }
+        : restricted
+          ? { OPENCODE_PERMISSION: permissions }
+          : undefined,
     };
   }
 }

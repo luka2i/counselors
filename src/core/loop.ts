@@ -23,6 +23,7 @@ export interface LoopOptions {
   durationMs?: number;
   /** Word count ratio threshold for early stop (default: 0.3). */
   convergenceThreshold?: number;
+  onReportText?: (id: string, text: string) => void;
   onRoundStart?: (round: number) => void;
   onRoundComplete?: (round: number, manifest: RoundManifest) => void;
   onConvergence?: (round: number, ratio: number) => void;
@@ -144,8 +145,10 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         promptContent: roundPrompt,
         textOnlyPrompt,
         onReportText:
-          needsText && contextBytes > 0
+          options.onReportText || (needsText && contextBytes > 0)
             ? (id, text) => {
+                options.onReportText?.(id, text);
+                if (!needsText || !contextBytes) return;
                 const limit = Math.floor(contextBytes / MAX_PRIOR_REPORT_REFS);
                 const excerpt = Buffer.from(text)
                   .subarray(0, limit)
