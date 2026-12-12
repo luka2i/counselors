@@ -16,6 +16,7 @@ import {
 } from './executor.js';
 import { safeWriteFile } from './fs-utils.js';
 import { eligibleToolIds } from './read-only.js';
+import { type RetryPolicy, withRetries } from './timing.js';
 
 export interface ProgressEvent {
   toolId: string;
@@ -25,6 +26,8 @@ export interface ProgressEvent {
 }
 
 export interface DispatchOptions {
+  retry?: RetryPolicy;
+  deadlineMs?: number;
   config: Config;
   toolIds: string[];
   promptFilePath: string;
@@ -83,16 +86,23 @@ export async function dispatch(
       const isAmp = (toolConfig.adapter ?? id) === 'amp';
       const usageBefore = isAmp ? await captureAmpUsage() : null;
 
-      // A queued profile's permissions may have changed while waiting.
-      if (readOnlyPolicy === 'enforced') {
-        eligibleToolIds(config, [id], readOnlyPolicy);
-      }
-      const invocation = adapter.buildInvocation(req);
-
-      debug(`Dispatching ${id}`);
-      const result = await execute(invocation, toolTimeoutMs, (pid) => {
-        onProgress?.({ toolId: id, event: 'started', pid });
-      });
+      const result = await withRetries(
+        id,
+        toolTimeoutMs,
+        options.retry,
+        (remaining) => {
+          // Check permissions after queueing and again after every backoff.
+          if (readOnlyPolicy === 'enforced') {
+            eligibleToolIds(config, [id], readOnlyPolicy);
+          }
+          const invocation = adapter.buildInvocation(req);
+          debug(`Dispatching ${id}`);
+          return execute(invocation, remaining, (pid) => {
+            onProgress?.({ toolId: id, event: 'started', pid });
+          });
+        },
+        options.deadlineMs,
+      );
 
       // Amp cost tracking: capture usage after
       const usageAfter = isAmp ? await captureAmpUsage() : null;
@@ -122,6 +132,7 @@ export async function dispatch(
         status: 'error',
         exitCode: result.exitCode,
         durationMs: result.durationMs,
+        ...(result.attempts ? { attempts: result.attempts } : {}),
         wordCount: 0,
         // Adapter-authoritative fields
         ...parsed,

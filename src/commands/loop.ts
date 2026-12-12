@@ -10,6 +10,7 @@ import { writePrompt } from '../core/prompt-writer.js';
 import { eligibleToolIds } from '../core/read-only.js';
 import { runRepoDiscovery } from '../core/repo-discovery.js';
 import { synthesizeFinal } from '../core/synthesis.js';
+import { parseDelay, parseRetries } from '../core/timing.js';
 import { getPresetNames, resolvePreset } from '../presets/index.js';
 import type { PresetDefinition } from '../presets/types.js';
 import type { RunManifest } from '../types.js';
@@ -53,7 +54,19 @@ export function registerLoopCommand(program: Command): void {
       '--context <paths>',
       'Gather context from paths (comma-separated, or "." for git diff)',
     )
+    .option(
+      '--retries <count>',
+      'Retry transient failures up to 3 times per tool (default: 0)',
+    )
+    .option(
+      '--retry-delay <duration>',
+      'Initial retry delay, e.g. 2s (doubles up to 60s)',
+    )
     .option('--read-only <level>', 'Read-only policy: strict, best-effort, off')
+    .option(
+      '--round-delay <duration>',
+      'Wait between rounds, e.g. 30s or 2m (default: 0)',
+    )
     .option('--rounds <N>', 'Number of dispatch rounds', '3')
     .option('--duration <time>', 'Max total duration (e.g. "30m", "1h")')
     .option('--preset <name>', 'Use a built-in preset (e.g. "bughunt")')
@@ -84,7 +97,10 @@ export function registerLoopCommand(program: Command): void {
         group?: string;
         context?: string;
         readOnly?: string;
+        retries?: string;
+        retryDelay?: string;
         rounds?: string;
+        roundDelay?: string;
         duration?: string;
         preset?: string;
         listPresets?: boolean;
@@ -115,6 +131,12 @@ export function registerLoopCommand(program: Command): void {
         return;
       }
 
+      const retry = parseRetries(opts);
+      const roundDelayMs = parseDelay(
+        opts.roundDelay ?? '0',
+        '--round-delay',
+        86_400_000,
+      );
       // Resolve tools
       const resolved = await resolveTools(opts, cwd);
       if (!resolved) return;
@@ -239,6 +261,7 @@ export function registerLoopCommand(program: Command): void {
             const discovery = await runRepoDiscovery({
               config,
               toolId: discoveryToolId,
+              retry,
               readOnlyPolicy,
               cwd,
               target: promptArg,
@@ -264,6 +287,7 @@ export function registerLoopCommand(program: Command): void {
             const result = await writePrompt({
               config,
               toolId: discoveryToolId,
+              retry,
               readOnlyPolicy,
               cwd,
               userInput: promptArg,
@@ -318,6 +342,7 @@ export function registerLoopCommand(program: Command): void {
               const discovery = await runRepoDiscovery({
                 config,
                 toolId: discoveryToolId,
+                retry,
                 readOnlyPolicy,
                 cwd,
                 target: promptArg,
@@ -342,6 +367,7 @@ export function registerLoopCommand(program: Command): void {
               const result = await writePrompt({
                 config,
                 toolId: discoveryToolId,
+                retry,
                 readOnlyPolicy,
                 cwd,
                 userInput: promptArg ?? promptContent,
@@ -384,6 +410,11 @@ export function registerLoopCommand(program: Command): void {
           cwd,
         );
         info(formatDryRun(invocations));
+        if (retry.retries)
+          info(
+            `  Retries: ${retry.retries}, initial delay: ${retry.delayMs}ms`,
+          );
+        if (roundDelayMs) info(`  Round delay: ${roundDelayMs}ms`);
         const roundCount =
           rounds === Number.MAX_SAFE_INTEGER ? 'unlimited' : String(rounds);
         const durStr = durationMs ? `, max duration: ${opts.duration}` : '';
@@ -414,6 +445,13 @@ export function registerLoopCommand(program: Command): void {
 
       try {
         const loopResult = await runLoop({
+          retry,
+          roundDelayMs,
+          onRoundDelay: (ms, round) => {
+            process.stderr.write(
+              `  Waiting ${ms}ms before round ${round}. Ctrl+C to stop.\n`,
+            );
+          },
           config,
           toolIds,
           promptContent,

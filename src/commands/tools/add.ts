@@ -148,6 +148,11 @@ async function addBuiltInTool(
     defaultName = nameOverride ?? selectedModel.compoundId ?? fallbackName;
   }
 
+  // Custom models trigger a restricted probe immediately after saving.
+  // Reject incompatible flags before replacing an existing profile.
+  if (selectedModel.id === '__custom__')
+    adapter.validateRestrictedFlags?.(extraFlags ?? []);
+
   let name = nameOverride ?? (await promptInput('Tool name:', defaultName));
 
   if (!SAFE_ID_RE.test(name)) {
@@ -344,7 +349,7 @@ export function registerAddCommand(program: Command): void {
   program
     .command('add [tool]')
     .description(
-      'Add a tool (claude, codex, gemini, amp, antigravity, grok, or custom)',
+      'Add a tool (claude, codex, gemini, amp, antigravity, grok, opencode, or custom)',
     )
     .action(async (toolId?: string) => {
       const config = loadConfig();

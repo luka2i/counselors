@@ -1,7 +1,7 @@
 {
   "name": "@luka2i/counselors",
-  "version": "0.6.1",
-  "description": "Parallel CLI reviews with Grok, Antigravity and local models",
+  "version": "0.7.0",
+  "description": "Parallel CLI reviews with Grok Build, Antigravity, OpenCode and local models",
   "type": "module",
   "bin": {
     "counselors": "dist/cli.js"

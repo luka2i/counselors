@@ -13,6 +13,7 @@ import type {
   ToolConfig,
 } from '../types.js';
 import { debug } from '../ui/logger.js';
+import { shutdown } from './timing.js';
 
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024; // 10MB
 const WINDOWS_TASKKILL_TIMEOUT_MS = 1500;
@@ -59,7 +60,6 @@ function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals): void {
 }
 
 let sigintExitTimer: ReturnType<typeof setTimeout> | null = null;
-let shuttingDown = false;
 
 function terminateActiveChildren(signal: NodeJS.Signals): void {
   for (const child of activeChildren) {
@@ -68,8 +68,8 @@ function terminateActiveChildren(signal: NodeJS.Signals): void {
 }
 
 function requestShutdown(): void {
-  if (shuttingDown) process.exit(1);
-  shuttingDown = true;
+  if (shutdown.signal.aborted) process.exit(1);
+  shutdown.abort();
   process.exitCode = 1;
   terminateActiveChildren('SIGTERM');
   // Loop mode can cancel the auto-exit to finish writing its manifests.
@@ -193,7 +193,7 @@ export function execute(
 ): Promise<ExecResult> {
   // A completed child frees a concurrency slot even during shutdown.
   // Do not start a queued CLI or an Amp usage check after cancellation.
-  if (shuttingDown) {
+  if (shutdown.signal.aborted) {
     return Promise.resolve({
       exitCode: 1,
       stdout: '',
@@ -454,14 +454,20 @@ export async function executeTest(
   // Some CLIs (e.g. Codex) echo the prompt back as "User instructions: ..."
   // in their log output. If we see that, it means stdout contains CLI logging
   // rather than a clean model response — the "OK" match would be a false positive.
+  const parsed = adapter.parseResult?.(result);
   const echoedPrompt = result.stdout.includes('User instructions');
   const passed =
-    result.exitCode === 0 && result.stdout.includes('OK') && !echoedPrompt;
+    result.exitCode === 0 &&
+    parsed?.status !== 'error' &&
+    result.stdout.includes('OK') &&
+    !echoedPrompt;
 
   let error: string | undefined;
   if (!passed) {
     if (result.timedOut) {
       error = `Timed out after ${TEST_TIMEOUT / 1000}s`;
+    } else if (parsed?.error) {
+      error = parsed.error;
     } else if (result.exitCode !== 0) {
       error =
         result.stderr.trim() || `Process exited with code ${result.exitCode}`;

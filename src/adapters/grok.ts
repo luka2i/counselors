@@ -1,29 +1,55 @@
+import { sanitizePath } from '../constants.js';
+import {
+  getBinaryVersion,
+  grokAlias,
+  grokProtocol,
+} from '../core/discovery.js';
 import type {
   ExecResult,
   Invocation,
   RunRequest,
   ToolReport,
 } from '../types.js';
-import { BaseAdapter } from './base.js';
+import { ReviewAgent } from './review-agent.js';
 
-export class GrokAdapter extends BaseAdapter {
+export class GrokAdapter extends ReviewAgent {
   id = 'grok';
-  displayName = 'Grok CLI';
-  commands = ['grok'];
+  displayName = 'Grok Build';
+  commands = ['grok', 'agent', 'cursor-agent'];
   installUrl = 'https://docs.grok.com/build/overview';
-  // Grok can load user-installed extensions outside its built-in tool set.
-  readOnly = { level: 'bestEffort' as const };
   models = [
     {
       id: 'default',
       compoundId: 'grok-default',
-      name: 'Grok CLI default model',
+      name: 'Grok Build default model',
       recommended: true,
     },
   ];
 
+  constructor(private readonly preview?: 'cursor') {
+    super();
+    if (preview) this.allowedFlags = ['--model'];
+  }
+
   buildInvocation(req: RunRequest): Invocation {
-    const args = [...(req.extraFlags ?? []), '--output-format', 'plain'];
+    const cmd = req.binary ?? 'grok';
+    const flags = this.flags(req);
+    const alias = grokAlias(cmd);
+    // Recheck saved aliases. Installers can repoint them between setup and use.
+    if (alias) {
+      const protocol = grokProtocol(
+        cmd,
+        getBinaryVersion(cmd),
+        this.preview === 'cursor',
+      );
+      if (protocol === 'legacy-cursor')
+        return this.legacyInvocation(req, flags);
+      if (!protocol)
+        throw new Error(
+          `Cannot verify ${alias} as unified Grok Build. Check ${alias} --version or configure grok.`,
+        );
+    }
+    const args = [...flags, '--output-format', 'plain'];
     if (req.readOnlyPolicy !== 'none') {
       args.push(
         '--sandbox',
@@ -42,7 +68,7 @@ export class GrokAdapter extends BaseAdapter {
       args.push('-p', req.prompt);
     }
     return {
-      cmd: req.binary ?? 'grok',
+      cmd,
       args,
       cwd: req.cwd,
       env: process.env.XAI_API_KEY
@@ -51,15 +77,42 @@ export class GrokAdapter extends BaseAdapter {
     };
   }
 
+  // Compatibility only for saved preview profiles using the old cursor-agent.
+  // New installs always use the Grok Build protocol.
+  private legacyInvocation(req: RunRequest, flags: string[]): Invocation {
+    const args = ['--print', '--output-format', 'text', ...flags];
+    if (req.readOnlyPolicy !== 'none' || !req.promptFilePath) {
+      args.push('--mode', 'ask', '--sandbox', 'enabled');
+    }
+    // Do not grant workspace trust or approve MCP servers on the user's behalf.
+    args.push(
+      req.promptFilePath
+        ? `Read the file at ${sanitizePath(req.promptFilePath)} and follow the instructions within it.`
+        : req.prompt,
+    );
+    return {
+      cmd: req.binary ?? 'cursor-agent',
+      args,
+      cwd: req.cwd,
+      env: process.env.CURSOR_API_KEY
+        ? { CURSOR_API_KEY: process.env.CURSOR_API_KEY }
+        : undefined,
+    };
+  }
+
   parseResult(result: ExecResult): Partial<ToolReport> {
-    const report = super.parseResult(result);
-    if (report.status === 'success' && !result.stdout.trim()) {
+    const parsed = super.parseResult(result);
+    if (
+      this.preview &&
+      parsed.status === 'error' &&
+      /authentication required|not authenticated/i.test(result.stderr)
+    ) {
       return {
-        ...report,
-        status: 'error',
-        error: 'Grok returned an empty response.',
+        ...parsed,
+        error:
+          'Check the saved Cursor profile or add Grok Build with counselors tools add grok.',
       };
     }
-    return report;
+    return parsed;
   }
 }

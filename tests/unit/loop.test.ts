@@ -100,6 +100,42 @@ afterEach(() => {
 });
 
 describe('runLoop', () => {
+  it('waits only between rounds and skips a delay that exceeds the time budget', async () => {
+    vi.useFakeTimers();
+    try {
+      const onRoundDelay = vi.fn();
+      const done = runLoop(
+        baseOptions({
+          rounds: 4,
+          durationMs: 5000,
+          roundDelayMs: 2000,
+          onRoundDelay,
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(dispatchCallCount).toBe(1);
+      await vi.advanceTimersByTimeAsync(2001);
+      const result = await done;
+      expect(result.rounds).toHaveLength(3);
+      expect(onRoundDelay.mock.calls).toEqual([
+        [2000, 2],
+        [2000, 3],
+      ]);
+      expect(result.outcome).toBe('aborted');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('skips waiting after the last round or convergence', async () => {
+    const onRoundDelay = vi.fn();
+    wordCountsByRound = [100, 1];
+    const result = await runLoop(
+      baseOptions({ rounds: 5, roundDelayMs: 5, onRoundDelay }),
+    );
+    expect(result.outcome).toBe('converged');
+    expect(onRoundDelay).toHaveBeenCalledOnce();
+  });
   it('runs the specified number of rounds', async () => {
     const result = await runLoop(baseOptions({ rounds: 2 }));
     expect(result.rounds).toHaveLength(2);

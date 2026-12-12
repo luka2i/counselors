@@ -8,7 +8,7 @@ import {
   statSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, win32 } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import {
   DISCOVERY_TIMEOUT,
@@ -211,11 +211,54 @@ function getFnmPaths(): string[] {
   return paths;
 }
 
+// These shared command names may still belong to the original Cursor CLI
+// or to an unrelated program. Never identify them by filename alone.
+export function grokAlias(path: string): string | undefined {
+  const name = win32
+    .basename(path)
+    .toLowerCase()
+    .replace(/\.(?:cmd|exe|bat|com)$/, '');
+  return name === 'agent' || name === 'cursor-agent' ? name : undefined;
+}
+
+function isUnifiedGrok(version: string | null): boolean {
+  return /^grok(?: build)?\s+v?\d+\.\d+\.\d+\b.*\[unified\]$/i.test(
+    version ?? '',
+  );
+}
+
+export function grokProtocol(
+  path: string,
+  version: string | null,
+  cursorPreview = false,
+): 'grok' | 'legacy-cursor' | null {
+  const alias = grokAlias(path);
+  if (!alias || isUnifiedGrok(version)) return 'grok';
+  if (
+    cursorPreview &&
+    alias === 'cursor-agent' &&
+    /^\d{4}\.\d{2}\.\d{2}-[a-f\d]+$/i.test(version ?? '')
+  )
+    return 'legacy-cursor';
+  return null;
+}
+
 /**
  * Get binary version via --version flag.
  */
 export function getBinaryVersion(binaryPath: string): string | null {
+  // Keep provider keys out of probes for ambiguous CLI names.
+  const env = grokAlias(binaryPath)
+    ? Object.fromEntries(
+        Object.entries(process.env).filter(([key]) =>
+          /^(PATH|PATHEXT|HOME|USERPROFILE|SystemRoot|ComSpec|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA)$/i.test(
+            key,
+          ),
+        ),
+      )
+    : undefined;
   const result = crossSpawn.sync(binaryPath, ['--version'], {
+    env,
     timeout: VERSION_TIMEOUT,
     stdio: ['ignore', 'pipe', 'pipe'],
     encoding: 'utf-8',
@@ -243,7 +286,8 @@ export function discoverTool(
     const path = findBinary(cmd);
     if (path) {
       const version = getBinaryVersion(path);
-      return { toolId: cmd, found: true, path, version, command: cmd };
+      if (commands[0] === 'grok' && !grokProtocol(cmd, version)) continue;
+      return { toolId: commands[0], found: true, path, version, command: cmd };
     }
   }
   return {

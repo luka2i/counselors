@@ -4,6 +4,7 @@ import {
   buildBinaryCandidatesForScan,
   findBinary,
   getWindowsExecutableExtensions,
+  grokProtocol,
 } from '../../src/core/discovery.js';
 
 describe('findBinary', () => {
@@ -67,5 +68,27 @@ describe('buildBinaryCandidatesForScan', () => {
     expect(
       buildBinaryCandidatesForScan('/tools', 'codex.cmd', 'win32', '.EXE;.CMD'),
     ).toEqual([join('/tools', 'codex.cmd')]);
+  });
+});
+
+describe('Grok Build aliases', () => {
+  it('distinguishes verified aliases from legacy and unrelated installs on both platforms', () => {
+    const version = 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]';
+    for (const path of [
+      '/local/bin/agent',
+      'C:\\bin\\Agent.EXE',
+      'cursor-agent.cmd',
+    ]) {
+      expect(grokProtocol(path, version)).toBe('grok');
+      expect(grokProtocol(path, null)).toBeNull();
+      expect(grokProtocol(path, 'grok 1.0.0')).toBeNull();
+      expect(grokProtocol(path, 'Other 2.0.0 [unified]')).toBeNull();
+    }
+    expect(grokProtocol('grok', null)).toBe('grok');
+    expect(grokProtocol('cursor-agent', '2026.12.10-bbb5732', true)).toBe(
+      'legacy-cursor',
+    );
+    expect(grokProtocol('cursor-agent', null, true)).toBeNull();
+    expect(grokProtocol('agent', '2026.12.10-bbb5732', true)).toBeNull();
   });
 });

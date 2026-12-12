@@ -23,3 +23,20 @@ it('keeps the exact Antigravity model ID and readable name', () => {
     },
   ]);
 });
+
+it('keeps nested OpenCode model IDs separate from profile names', () => {
+  const id = 'lm_studio/qwen/qwen3.6-27b';
+  expect(
+    parseModelCatalog(
+      'opencode',
+      [id, id, 'Error: offline', '--flag/value', 'provider/one two'].join('\n'),
+    ),
+  ).toEqual([
+    {
+      id,
+      compoundId: 'opencode-lm_studio_qwen_qwen3.6-27b',
+      name: id,
+      extraFlags: ['--model', id],
+    },
+  ]);
+});

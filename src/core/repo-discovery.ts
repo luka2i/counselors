@@ -7,10 +7,12 @@ import type { ProgressEvent } from './dispatcher.js';
 import { execute } from './executor.js';
 import { eligibleToolIds } from './read-only.js';
 import { buildToolReport } from './text-utils.js';
+import { type RetryPolicy, withRetries } from './timing.js';
 
 export interface RepoDiscoveryOptions {
   config: Config;
   readOnlyPolicy?: ReadOnlyLevel;
+  retry?: RetryPolicy;
   toolId: string;
   cwd: string;
   target?: string;
@@ -38,7 +40,6 @@ export async function runRepoDiscovery(
 
   // Recheck dynamic permissions before each phase, even after discovery.
   const policy = options.readOnlyPolicy ?? config.defaults.readOnly;
-  eligibleToolIds(config, [toolId], policy);
   const adapter = resolveAdapter(toolId, toolConfig);
 
   const targetClause = target
@@ -65,21 +66,29 @@ Be concise. This output will be passed to another agent as context for a more de
   try {
     writeFileSync(promptFile, prompt, 'utf-8');
 
-    const invocation = adapter.buildInvocation({
-      prompt,
-      promptFilePath: promptFile,
+    result = await withRetries(
       toolId,
-      outputDir: tmpDir,
-      readOnlyPolicy: policy === 'enforced' ? 'enforced' : 'bestEffort',
-      timeout,
-      cwd,
-      binary: toolConfig.binary,
-      extraFlags: toolConfig.extraFlags,
-    });
+      timeout * 1000,
+      options.retry,
+      (remaining) => {
+        eligibleToolIds(config, [toolId], policy);
+        const invocation = adapter.buildInvocation({
+          prompt,
+          promptFilePath: promptFile,
+          toolId,
+          outputDir: tmpDir,
+          readOnlyPolicy: policy === 'enforced' ? 'enforced' : 'bestEffort',
+          timeout,
+          cwd,
+          binary: toolConfig.binary,
+          extraFlags: toolConfig.extraFlags,
+        });
 
-    result = await execute(invocation, timeout * 1000, (pid) => {
-      onProgress?.({ toolId, event: 'started', pid });
-    });
+        return execute(invocation, remaining, (pid) => {
+          onProgress?.({ toolId, event: 'started', pid });
+        });
+      },
+    );
   } finally {
     try {
       rmSync(tmpDir, { recursive: true, force: true });
@@ -88,11 +97,8 @@ Be concise. This output will be passed to another agent as context for a more de
     }
   }
 
-  onProgress?.({
-    toolId,
-    event: 'completed',
-    report: buildToolReport(toolId, result),
-  });
+  const report = buildToolReport(toolId, result, adapter);
+  onProgress?.({ toolId, event: 'completed', report });
 
   if (result.timedOut) {
     throw new Error(
@@ -100,9 +106,9 @@ Be concise. This output will be passed to another agent as context for a more de
     );
   }
 
-  if (result.exitCode !== 0) {
+  if (report.status === 'error') {
     throw new Error(
-      `Discovery failed (exit ${result.exitCode}): ${result.stderr.slice(0, 500)}`,
+      `Discovery failed (exit ${result.exitCode}): ${report.error || 'No response'}`,
     );
   }
 
