@@ -236,7 +236,6 @@ export function geminiModels(binary: string): Source {
 }
 
 function ollamaFiles(): Source {
-  if (process.env.OLLAMA_HOST) throw new Error('Remote Ollama host');
   const manifests = join(
     process.env.OLLAMA_MODELS || join(homedir(), '.ollama', 'models'),
     'manifests',
@@ -308,11 +307,15 @@ const providerEnv: Record<string, string[]> = {
   codex: ['CODEX_HOME', 'OPENAI_API_KEY', 'OPENAI_ORG_ID'],
   amp: ['AMP_API_KEY'],
   grok: ['XAI_API_KEY'],
-  ollama: ['OLLAMA_HOST', 'OLLAMA_MODELS'],
+  ollama: ['OLLAMA_MODELS'],
   lmstudio: ['LMSTUDIO_HOME'],
 };
 
-function listModels(provider: string, binary: string): Promise<string> {
+function listModels(
+  provider: string,
+  binary: string,
+  ollamaHost?: string,
+): Promise<string> {
   const env: NodeJS.ProcessEnv = { NO_COLOR: '1' };
   for (const [key, value] of Object.entries(process.env)) {
     if (
@@ -325,6 +328,7 @@ function listModels(provider: string, binary: string): Promise<string> {
     )
       env[key] = value;
   }
+  if (ollamaHost) env.OLLAMA_HOST = ollamaHost;
   // Stage-two discovery may find a launcher and its runtime outside PATH.
   if (isAbsolute(binary)) {
     const key =
@@ -371,14 +375,22 @@ function listModels(provider: string, binary: string): Promise<string> {
 export async function readModels(
   provider: string,
   binary: string | null,
+  // A saved local profile uses its own server, even when the shell has
+  // since switched to a different OLLAMA_HOST.
+  profile?: { ollamaHost?: string },
 ): Promise<Source> {
-  if (provider === 'ollama') localOllamaHost();
+  const ollamaHost =
+    provider === 'ollama'
+      ? localOllamaHost(
+          profile ? (profile.ollamaHost ?? '') : process.env.OLLAMA_HOST,
+        )
+      : undefined;
   if (provider === 'claude') return claudeModels();
   if (provider === 'gemini' && binary) return geminiModels(binary);
   try {
     if (!binary || !Object.hasOwn(commands, provider))
       throw new Error('CLI unavailable');
-    const stdout = await listModels(provider, binary);
+    const stdout = await listModels(provider, binary, ollamaHost);
     const remoteIds: string[] = [];
     const entries = parseRows(provider, stdout, remoteIds);
     if (
@@ -403,7 +415,7 @@ export async function readModels(
         entries: parseRows(provider, readCatalogFile(path)),
       };
     }
-    if (provider === 'ollama' && binary) return ollamaFiles();
+    if (provider === 'ollama' && binary && !ollamaHost) return ollamaFiles();
     throw new Error('Model discovery unavailable');
   }
 }
