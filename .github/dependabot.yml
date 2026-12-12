@@ -1,12 +1,7 @@
-# Dependabot: one weekly, grouped batch per ecosystem.
-#
-# Version updates arrive once a week (Monday 06:00 America/Denver) as one
-# grouped pull request per ecosystem instead of one per package. Security
-# updates still open as soon as an alert appears, but they are grouped the
-# same way, so an advisory is one pull request per ecosystem.
+# The cooldown applies to scheduled version updates only.
+# Security fixes stay grouped by ecosystem and can include major upgrades.
 version: 2
 updates:
-
   - package-ecosystem: npm
     directory: "/"
     schedule:
@@ -15,10 +10,18 @@ updates:
       time: "06:00"
       timezone: America/Denver
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 3
     groups:
-      npm-version-updates:
+      # Leave major upgrades ungrouped for individual Node compatibility checks.
+      npm-runtime:
         applies-to: version-updates
-        patterns: ["*"]
+        dependency-type: production
+        update-types: ["minor", "patch"]
+      npm-development:
+        applies-to: version-updates
+        dependency-type: development
+        update-types: ["minor", "patch"]
       npm-security-updates:
         applies-to: security-updates
         patterns: ["*"]
@@ -31,6 +34,8 @@ updates:
       time: "06:00"
       timezone: America/Denver
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 3
     groups:
       actions-version-updates:
         applies-to: version-updates
