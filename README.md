@@ -16,6 +16,8 @@ This fork publishes its own [releases](https://github.com/luka2i/counselors/rele
 
 [Version 0.6.1](https://github.com/luka2i/counselors/releases/tag/v0.6.1) makes cleanup safer, applies strict read-only checks during loop preparation, and stops leftover processes on macOS and Linux.
 
+**In development for v0.7.0** — OpenCode, Cursor Agent, optional retries and a delay between rounds. The installation commands below still install v0.6.1. To try the new features from this checkout, run `npm ci` and `npm run build`, then use `node dist/cli.js` in place of `counselors`.
+
 ## Install
 
 Choose one method. The examples use Bash. Install and sign in to at least one [provider CLI](#providers) separately, or start with [local models](#local-models).
@@ -91,6 +93,8 @@ An **adapter** knows how to launch a CLI. A **profile** is a saved combination o
 | [Antigravity](https://antigravity.google/docs/cli/install) | `agy` | `antigravity-default` | CLI default or a model from the installed CLI |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | `gemini` | Choose manually | Built-in presets for eligible accounts |
 | [Amp](https://ampcode.com/) | `amp` | `amp-default` | Configured default, model ID, or legacy mode |
+| [OpenCode 1.x](https://opencode.ai/docs/cli/) (v0.7.0) | `opencode` | `opencode-default` | CLI default or a full `provider/model` ID |
+| [Cursor Agent](https://cursor.com/cli) (v0.7.0) | `cursor-agent` | `cursor-default` | CLI default or a model available to your account |
 | [Ollama](https://ollama.com/) and [LM Studio](https://lmstudio.ai/docs/cli) | `ollama` or `lms` | Add manually | Exact local model ID |
 | Custom CLI | Your executable | Add manually | Your flags and input format |
 
@@ -103,6 +107,21 @@ counselors tools models antigravity --json
 ```
 
 For interactive setup, use `counselors init` without `--auto`. The `counselors tools add` wizard lets you add a model or a custom executable later. A custom tool can receive the prompt over stdin or a request to read a file. Grok can use the CLI login or `XAI_API_KEY`.
+
+### OpenCode and Cursor Agent (v0.7.0)
+
+Run these commands from the development checkout after building. Choose a model in each wizard and confirm the profile name.
+
+```bash
+node dist/cli.js tools models opencode --json
+node dist/cli.js tools add opencode
+node dist/cli.js tools models cursor --json
+node dist/cli.js tools add cursor
+```
+
+- **OpenCode** uses `opencode run --pure` with the prompt on stdin. Use a 1.x CLI that supports `--pure` (tested with 1.19.6). OpenCode 2.5.1 rejects this flag. The adapter requests read access and denies edits, shell commands and access outside the project by default.
+- **Cursor Agent** uses `cursor-agent --print` in Ask mode with the sandbox enabled by default. Sign in with `cursor-agent login` or set `CURSOR_API_KEY`. Another provider may own the shorter `agent` command. Counselors never grants workspace trust automatically.
+- Both adapters offer the CLI default when model discovery fails. Check access with `opencode models --pure` or `cursor-agent --list-models`. Strict reviews skip both providers.
 
 ## Compare four answers
 
@@ -175,6 +194,19 @@ counselors loop --preset bughunt "Check sorting and missing tests" --rounds 3 --
 - **Presets.** `bughunt`, `contracts`, `invariants`, `regression`, and `security` default to three rounds. `hotspots` defaults to four. All six request strict read-only dispatch by default. You can also pass a YAML file path to `--preset`. Start with the [bughunt definition](assets/presets/bughunt.yml). The fields `name` and `description` are required, while `defaultRounds` and `defaultReadOnly` are optional.
 - **Preparation.** In v0.6.1, presets and ordinary inline questions use the first eligible tool for discovery and prompt writing. Use `--discovery-tool` to choose another profile. Without a preset, `-f`, piped input, or `--no-inline-enhancement` skips those steps. Every loop adds review guidelines.
 - **Stopping.** `--duration` is checked between rounds. The first round always starts, and an active round can exceed the duration. Set `--rounds` as well if you want a count limit. By default, the loop stops early when total words fall below 30% of the previous round. Set `--convergence-threshold 0` to disable this check.
+
+### Retries and round delays (v0.7.0)
+
+Retries are off by default. Each additional attempt can consume quota. Preview a run using a configured profile and the file from the quick start.
+
+```bash
+node dist/cli.js run -t codex-gpt-6.2-sol -f review.md --retries 2 --retry-delay 2s --dry-run
+node dist/cli.js loop -t codex-gpt-6.2-sol -f review.md --rounds 3 --round-delay 30s --dry-run
+```
+
+- `run` and `loop` accept up to three retries per invocation, including loop preparation. Only the failed tool retries. A nonzero exit with empty stdout and a transient error such as HTTP 429 or 503 on stderr can trigger a retry. Timeouts, partial answers and recognized login, billing and quota errors stop retries.
+- Delays start at two seconds and double up to 60 seconds. Use `--retry-delay` with a positive retry count to change the first delay. A `Retry-After` header on its own line can extend the wait. If it requires more than 60 seconds or the wait would use up the remaining timeout, Counselors stops retrying. With retries enabled, the tool report includes `attempts` counting the initial request.
+- `--round-delay` adds a pause before each subsequent round, up to 24 hours. It defaults to zero. The pause counts toward `--duration`. Press Ctrl+C to cancel a wait.
 
 ## Results and automation
 
