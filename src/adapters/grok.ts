@@ -62,6 +62,14 @@ export class GrokAdapter extends ReviewAgent {
         'Write',
       );
     }
+    if (req.synthesis) {
+      args.push(
+        '--disable-web-search',
+        '--no-subagents',
+        '--disallowed-tools',
+        'Read,Grep,Glob',
+      );
+    }
     if (req.promptFilePath) {
       args.push('--prompt-file', req.promptFilePath);
     } else {

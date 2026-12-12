@@ -1,13 +1,14 @@
-import { copyFileSync, readFileSync } from 'node:fs';
+import { copyFileSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { isBuiltInTool, resolveAdapter } from '../adapters/index.js';
+import { RUN_MARKER } from '../constants.js';
 import {
   defaultToolIds,
   loadConfig,
   loadProjectConfig,
   mergeConfigs,
 } from '../core/config.js';
-import { gatherContext } from '../core/context.js';
+import { type ContextOptions, reviewContext } from '../core/context.js';
 import { safeWriteFile } from '../core/fs-utils.js';
 import {
   buildPrompt,
@@ -15,7 +16,7 @@ import {
   generateSlugFromFile,
   resolveOutputDir,
 } from '../core/prompt-builder.js';
-import type { Config, ReadOnlyLevel } from '../types.js';
+import type { BranchDiff, Config, ReadOnlyLevel } from '../types.js';
 import { error } from '../ui/logger.js';
 import { selectRunTools } from '../ui/prompts.js';
 
@@ -73,6 +74,7 @@ export function expandDuplicateToolIds(
 // ── Tool resolution ──
 
 export interface ToolOpts {
+  synthesize?: string;
   tools?: string;
   group?: string;
   dryRun?: boolean;
@@ -178,6 +180,12 @@ export async function resolveTools(
     toolIds = selected;
   }
 
+  // Only accept explicitly saved profiles, never synthetic duplicate IDs.
+  if (
+    opts.synthesize !== undefined &&
+    !Object.hasOwn(config.tools, opts.synthesize)
+  )
+    throw new Error('Choose a configured profile for --synthesize.');
   // Expand duplicates (e.g. --tools claude,claude,claude)
   const expanded = expandDuplicateToolIds(toolIds, config);
   toolIds = expanded.toolIds;
@@ -222,13 +230,13 @@ export function resolveReadOnlyPolicy(
 
 // ── Prompt resolution ──
 
-export interface PromptOpts {
+export interface PromptOpts extends ContextOptions {
   file?: string;
-  context?: string;
   enrichStdinPrompt?: boolean;
 }
 
 export interface ResolvedPrompt {
+  branchDiff?: BranchDiff;
   promptContent: string;
   promptSource: 'inline' | 'file' | 'stdin';
   slug: string;
@@ -240,6 +248,11 @@ export async function resolvePrompt(
   cwd: string,
   config: Config,
 ): Promise<ResolvedPrompt | null> {
+  const { text: context, branchDiff } = reviewContext(
+    cwd,
+    opts,
+    config.defaults.maxContextKb,
+  );
   if (opts.file) {
     const filePath = resolve(cwd, opts.file);
     let promptContent: string;
@@ -250,15 +263,9 @@ export async function resolvePrompt(
       process.exitCode = 1;
       return null;
     }
-    if (opts.context) {
-      const context = gatherContext(
-        cwd,
-        opts.context === '.' ? [] : opts.context.split(','),
-        config.defaults.maxContextKb,
-      );
-      if (context) promptContent = `${promptContent}\n\n${context}`;
-    }
+    if (context) promptContent = `${promptContent}\n\n${context}`;
     return {
+      branchDiff,
       promptContent,
       promptSource: 'file',
       slug: generateSlugFromFile(filePath),
@@ -266,14 +273,8 @@ export async function resolvePrompt(
   }
 
   if (promptArg) {
-    const context = opts.context
-      ? gatherContext(
-          cwd,
-          opts.context === '.' ? [] : opts.context.split(','),
-          config.defaults.maxContextKb,
-        )
-      : undefined;
     return {
+      branchDiff,
       promptContent: buildPrompt(promptArg, context),
       promptSource: 'inline',
       slug: generateSlug(promptArg),
@@ -300,16 +301,9 @@ export async function resolvePrompt(
     return null;
   }
 
-  const context = opts.context
-    ? gatherContext(
-        cwd,
-        opts.context === '.' ? [] : opts.context.split(','),
-        config.defaults.maxContextKb,
-      )
-    : undefined;
-
   const enrichStdinPrompt = opts.enrichStdinPrompt ?? true;
   return {
+    branchDiff,
     promptContent: enrichStdinPrompt
       ? buildPrompt(stdinContent, context)
       : context
@@ -328,7 +322,13 @@ export interface OutputDirResult {
 }
 
 export function createOutputDir(
-  opts: { file?: string; outputDir?: string; context?: string },
+  opts: {
+    file?: string;
+    outputDir?: string;
+    context?: string;
+    diff?: string;
+    synthesize?: string;
+  },
   slug: string,
   promptContent: string,
   cwd: string,
@@ -338,14 +338,24 @@ export function createOutputDir(
 
   // A combined prompt needs its own file, even when the input already
   // lives in a run directory. Never append context to the source file.
-  if (opts.file && !opts.context) {
+  if (opts.file && !opts.context && !opts.diff) {
     const absFile = resolve(cwd, opts.file);
     const fileDir = dirname(absFile);
     const resolvedBase = resolve(cwd, baseDir);
 
     // If the prompt file already lives inside a subdir of baseDir,
     // reuse that directory instead of creating a duplicate.
-    if (fileDir.startsWith(resolvedBase + sep) && fileDir !== resolvedBase) {
+    if (
+      fileDir.startsWith(resolvedBase + sep) &&
+      fileDir !== resolvedBase &&
+      // A fresh mkdir prompt can be reused. Never overwrite prior reports
+      // or follow an existing synthesis entry on a repeated comparison.
+      (!opts.synthesize ||
+        (basename(absFile) === 'prompt.md' &&
+          readdirSync(fileDir).every(
+            (name) => name === 'prompt.md' || name === RUN_MARKER,
+          )))
+    ) {
       return { outputDir: fileDir, promptFilePath: absFile };
     }
     const outputDir = resolveOutputDir(baseDir, slug);

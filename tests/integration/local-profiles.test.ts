@@ -35,6 +35,7 @@ beforeEach(() => {
   }
   env = {
     ...process.env,
+    HOME: dir,
     XDG_CONFIG_HOME: dir,
     PATH: bin + delimiter + process.env.PATH,
   };
@@ -85,6 +86,78 @@ describe('local model profiles', () => {
           cwd: dir,
         }).status,
       ).not.toBe(0);
+    }
+  });
+  it('hides cloud models and remote aliases, including an entirely remote list', () => {
+    const cmd = join(dir, 'bin', 'ollama');
+    writeFileSync(
+      cmd,
+      '#!/bin/sh\nprintf "NAME ID SIZE MODIFIED\\nalpha:cloud af12345678ab - today\\nremote-alias:latest 112233445566 - today\\n"\n',
+    );
+    const result = JSON.parse(
+      call('tools', 'models', 'ollama', '--details', '--json'),
+    );
+    expect(result.ollama).toMatchObject({ status: 'updated', models: [] });
+    for (const id of ['alpha:cloud', 'org/beta:70b-cloud', 'remote-alias']) {
+      const add = spawnSync(
+        process.execPath,
+        [cli, 'tools', 'add-local', 'ollama', id],
+        { env, cwd: dir, encoding: 'utf8' },
+      );
+      expect(add.status).toBe(1);
+      expect(add.stderr).toMatch(/cloud/);
+    }
+  });
+  it('pins custom loopback endpoints to the selected native and Codex profiles', () => {
+    env.OLLAMA_HOST = '127.0.0.1:12345';
+    writeFileSync(
+      join(dir, 'bin', 'ollama'),
+      '#!/bin/sh\nif [ "$1" = list ]; then echo "model:latest 1234567890ab 1 GB today"; else echo "$OLLAMA_HOST"; fi\n',
+    );
+    writeFileSync(
+      join(dir, 'bin', 'codex'),
+      '#!/bin/sh\necho "$CODEX_OSS_BASE_URL"\n',
+    );
+    expect(
+      JSON.parse(call('tools', 'models', 'ollama', '--json')).ollama[0].id,
+    ).toBe('model:latest');
+    call('tools', 'add-local', 'ollama', 'model:latest');
+    call(
+      'tools',
+      'add-local',
+      'ollama',
+      'model:latest',
+      '--name',
+      'repo',
+      '--driver',
+      'codex',
+    );
+    env.OLLAMA_HOST = '127.0.0.1:11434';
+    expect(
+      JSON.parse(call('tools', 'models', 'ollama', '--offline', '--json'))
+        .ollama,
+    ).toEqual([]);
+    const run = JSON.parse(
+      call('run', '-t', 'ollama,repo', '-f', writePrompt(), '--json'),
+    );
+    expect(
+      run.tools.map((t: { outputFile: string }) =>
+        readFileSync(t.outputFile, 'utf8').trim(),
+      ),
+    ).toEqual(['http://127.0.0.1:12345', 'http://127.0.0.1:12345/v1']);
+    for (const host of [
+      'https://example.org',
+      'http://user:pass@localhost:80',
+      '127.0.0.1:99999',
+    ]) {
+      const result = spawnSync(
+        process.execPath,
+        [cli, 'tools', 'add-local', 'ollama', 'test', '--name', 'remote'],
+        { env: { ...env, OLLAMA_HOST: host }, cwd: dir, encoding: 'utf8' },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('loopback');
+      expect(result.stderr).not.toContain(host);
     }
   });
 });

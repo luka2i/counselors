@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.8.0
+
+### Added
+
+- Compare refreshed catalog IDs with the last successful snapshot using `tools models --changes`. Report a first check, a source change or a failed refresh separately.
+- Inspect one group with `doctor --group <name>`, including executable and model checks without inference requests.
+- Show final comparison coverage, clipped profiles and remaining prompt bytes in the terminal, Markdown summaries and `run.json`.
+- Review committed work with `--diff branch --base origin/main` in `run`, `loop` and `mkdir`. Preserve explicit context through loop prompt preparation. Inspired by [jim-at-jibba’s branch comparison](https://github.com/jim-at-jibba/counselors/blob/3d7ff75/src/core/context.ts).
+- Ask a saved profile to compare successful responses with `--synthesize <profile>`. Keep primary reports, cost information and comparison status separate.
+- Refresh model catalogs for all seven built-in adapters and both local runtimes when listing or selecting models. Check the source and timestamp with `tools models --details`, force a check with `--refresh`, or read saved presets with `--offline`.
+- Choose an installed Ollama or LM Studio model interactively with `tools add-local`. The existing explicit model argument still works in scripts.
+
+### Changed
+
+- Filter known cloud entries from local Ollama selection. New profiles preserve custom loopback endpoints for native and Codex dispatch.
+- Warn about truncated branch patches. Mark working diffs incomplete when staged changes use the full budget and unstaged changes remain.
+- Allocate comparison space among successful answers, limit reviewer tools and reserve time for a final comparison in timed loops.
+
+### Fixed
+
+- Resolve saved executable paths even when the system lookup command is missing.
+
 ## 0.7.0
 
 ### Added

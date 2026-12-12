@@ -39,6 +39,15 @@ export class ClaudeAdapter extends BaseAdapter {
       args.push(...req.extraFlags);
     }
 
+    if (req.synthesis) {
+      args.push('--tools', '', '--strict-mcp-config');
+      return {
+        cmd: req.binary ?? 'claude',
+        args,
+        stdin: req.prompt,
+        cwd: req.cwd,
+      };
+    }
     if (req.readOnlyPolicy !== 'none') {
       args.push(
         '--tools',

@@ -3,6 +3,9 @@ import type { Invocation, RunRequest } from '../types.js';
 import { BaseAdapter } from './base.js';
 
 export class CodexAdapter extends BaseAdapter {
+  constructor(private readonly ollamaHost?: string) {
+    super();
+  }
   id = 'codex';
   displayName = 'OpenAI Codex';
   commands = ['codex'];
@@ -35,7 +38,7 @@ export class CodexAdapter extends BaseAdapter {
     const local = req.extraFlags?.includes('--oss');
     args.push(
       '-c',
-      local ? 'web_search=disabled' : 'web_search=live',
+      local || req.synthesis ? 'web_search=disabled' : 'web_search=live',
       '--skip-git-repo-check',
     );
 
@@ -43,13 +46,21 @@ export class CodexAdapter extends BaseAdapter {
       args.push(...req.extraFlags);
     }
 
-    if (local) {
-      // Local models receive the prompt directly and can use Codex tools for repository context.
+    if (req.synthesis) {
+      for (const feature of ['shell_tool', 'unified_exec', 'apps', 'plugins']) {
+        args.push('--disable', feature);
+      }
+    }
+    if (local || req.synthesis) {
+      // Local and comparison requests receive the prompt directly.
       args.push('-');
       return {
         cmd: req.binary ?? 'codex',
         args,
         stdin: req.prompt,
+        ...(local && this.ollamaHost
+          ? { env: { CODEX_OSS_BASE_URL: `${this.ollamaHost}/v1` } }
+          : {}),
         cwd: req.cwd,
       };
     }

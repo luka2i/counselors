@@ -1,4 +1,4 @@
-import { type ChildProcess, execFileSync } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { delimiter, dirname, isAbsolute, normalize, parse } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import stripAnsi from 'strip-ansi';
@@ -13,51 +13,14 @@ import type {
   ToolConfig,
 } from '../types.js';
 import { debug } from '../ui/logger.js';
+import { killProcessGroup } from './process-group.js';
 import { shutdown } from './timing.js';
 
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024; // 10MB
-const WINDOWS_TASKKILL_TIMEOUT_MS = 1500;
+
 const EXIT_DELAY_MS = 2000;
 
 const activeChildren = new Set<ChildProcess>();
-
-/** Kill an entire process group, falling back to just the child. */
-function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  if (process.platform === 'win32') {
-    try {
-      if (child.pid) {
-        const taskkillArgs = ['/PID', String(child.pid), '/T'];
-        if (signal === 'SIGKILL') {
-          taskkillArgs.push('/F');
-        }
-
-        // Windows has no POSIX process groups; kill the full process tree.
-        execFileSync('taskkill', taskkillArgs, {
-          stdio: 'ignore',
-          windowsHide: true,
-          timeout: WINDOWS_TASKKILL_TIMEOUT_MS,
-        });
-        return;
-      }
-    } catch {
-      // Fall through to direct child kill.
-    }
-  } else if (child.pid) {
-    try {
-      process.kill(-child.pid, signal);
-      return;
-    } catch {
-      // Fall through to direct child kill.
-    }
-  }
-
-  try {
-    child.kill(signal);
-  } catch {
-    /* already dead */
-  }
-}
 
 let sigintExitTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -371,14 +334,18 @@ export function execute(
 /**
  * Capture amp usage before/after a run to compute cost.
  */
-export async function captureAmpUsage(): Promise<string | null> {
+export async function captureAmpUsage(
+  deadlineMs = Infinity,
+): Promise<string | null> {
+  const remaining = Math.min(10_000, deadlineMs - Date.now());
+  if (remaining <= 0 || shutdown.signal.aborted) return null;
   const result = await execute(
     {
       cmd: 'amp',
       args: ['usage'],
       cwd: process.cwd(),
     },
-    10_000,
+    remaining,
   );
 
   return result.exitCode === 0 ? result.stdout : null;

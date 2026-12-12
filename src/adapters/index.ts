@@ -51,6 +51,8 @@ export function resolveAdapter(
   if (toolConfig.adapter === 'cursor' && !toolConfig.custom)
     return new GrokAdapter('cursor');
   const baseId = toolConfig.adapter ?? id;
+  if (baseId === 'codex' && toolConfig.ollamaHost)
+    return new CodexAdapter(toolConfig.ollamaHost);
   return isBuiltInTool(baseId)
     ? getAdapter(baseId)
     : new CustomAdapter(id, toolConfig);

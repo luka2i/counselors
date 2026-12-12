@@ -41,7 +41,14 @@ export class CustomAdapter extends BaseAdapter {
     const cmd = req.binary ?? this.config.binary;
 
     if (this.config.stdin === true) {
-      return { cmd, args, stdin: req.prompt, cwd: req.cwd };
+      const host = this.config.ollamaHost;
+      return {
+        cmd,
+        args,
+        stdin: req.prompt,
+        cwd: req.cwd,
+        ...(host ? { env: { OLLAMA_HOST: host } } : {}),
+      };
     }
 
     const instruction = `Read the file at ${sanitizePath(req.promptFilePath)} and follow the instructions within it.`;

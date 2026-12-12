@@ -82,7 +82,9 @@ export class AmpAdapter extends BaseAdapter {
 
     const settingsFile = isDeep ? AMP_DEEP_SETTINGS_FILE : AMP_SETTINGS_FILE;
 
-    if (req.readOnlyPolicy === 'enforced') {
+    if (req.synthesis) {
+      args.push('--settings-file', './comparison.json');
+    } else if (req.readOnlyPolicy === 'enforced') {
       if (!canEnforceReadOnly(req.extraFlags)) {
         throw new Error(
           'Amp cannot enforce read-only mode. Check the profile and run counselors doctor.',
@@ -102,7 +104,9 @@ export class AmpAdapter extends BaseAdapter {
     const stdinContent =
       req.prompt +
       deepSafetyPrompt +
-      '\n\nUse the oracle tool to provide deeper reasoning and analysis on the most complex or critical aspects of this review.';
+      (req.synthesis
+        ? ''
+        : '\n\nUse the oracle tool to provide deeper reasoning and analysis on the most complex or critical aspects of this review.');
 
     return {
       cmd: req.binary ?? 'amp',

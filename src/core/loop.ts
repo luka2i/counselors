@@ -23,6 +23,8 @@ export interface LoopOptions {
   durationMs?: number;
   /** Word count ratio threshold for early stop (default: 0.3). */
   convergenceThreshold?: number;
+  reserveComparison?: boolean;
+  onReportText?: (id: string, text: string) => void;
   onRoundStart?: (round: number) => void;
   onRoundComplete?: (round: number, manifest: RoundManifest) => void;
   onConvergence?: (round: number, ratio: number) => void;
@@ -70,6 +72,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
   const completedRounds: RoundManifest[] = [];
   let outcome: LoopResult['outcome'] = 'completed';
   let aborted = false;
+  let lastRoundMs = 0;
 
   const interrupt = (signal: NodeJS.Signals) => {
     aborted = true;
@@ -86,6 +89,13 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       if (aborted) break;
       if (round > 1) {
         const delay = options.roundDelayMs ?? 0;
+        // Do not spend the last available time waiting for a round that
+        // would leave no room for the requested final comparison.
+        if (
+          options.reserveComparison &&
+          Date.now() + delay + 2 * lastRoundMs >= deadline
+        )
+          break;
         if (Date.now() + delay >= deadline) {
           outcome = 'aborted';
           break;
@@ -103,6 +113,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         }
       }
 
+      const roundStart = Date.now();
       onRoundStart?.(round);
 
       // Output layout: {outputDir}/round-{N}/{tool-id}.md, round-notes.md, prompt.md
@@ -144,8 +155,10 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         promptContent: roundPrompt,
         textOnlyPrompt,
         onReportText:
-          needsText && contextBytes > 0
+          options.onReportText || (needsText && contextBytes > 0)
             ? (id, text) => {
+                options.onReportText?.(id, text);
+                if (!needsText || !contextBytes) return;
                 const limit = Math.floor(contextBytes / MAX_PRIOR_REPORT_REFS);
                 const excerpt = Buffer.from(text)
                   .subarray(0, limit)
@@ -181,6 +194,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       );
       safeWriteFile(resolve(roundDir, 'round-notes.md'), roundSynthesis);
 
+      lastRoundMs = Date.now() - roundStart;
       completedRounds.push(roundManifest);
       onRoundComplete?.(round, roundManifest);
 

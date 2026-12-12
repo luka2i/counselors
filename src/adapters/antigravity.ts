@@ -91,7 +91,9 @@ export class AntigravityAdapter extends BaseAdapter {
       '--settings',
       JSON.stringify({
         permissions: {
-          allow: [READ_ONLY_RULE],
+          allow: req.synthesis
+            ? [`read_file(${req.promptFilePath})`]
+            : [READ_ONLY_RULE],
           ...(restricted
             ? { deny: ['write_file(*)', 'command(*)', 'unsandboxed(*)'] }
             : {}),
@@ -114,6 +116,7 @@ export class AntigravityAdapter extends BaseAdapter {
       args.push(...req.extraFlags);
     }
 
+    if (req.synthesis) args.push('--disable-slash-commands');
     args.push('-p', instruction);
 
     return { cmd: req.binary ?? 'agy', args, cwd: req.cwd };

@@ -14,6 +14,7 @@ import {
   getBinaryVersion,
   grokProtocol,
 } from '../core/discovery.js';
+import { createModelCheck } from '../core/doctor-model.js';
 import { detectInstallation } from '../core/upgrade.js';
 import type { DoctorCheck } from '../types.js';
 import { info } from '../ui/logger.js';
@@ -23,7 +24,11 @@ export function registerDoctorCommand(program: Command): void {
   program
     .command('doctor')
     .description('Check tool configuration and health')
-    .action(async () => {
+    .option(
+      '--group <name>',
+      'Check only this group and look up its models without sending prompts',
+    )
+    .action(async (opts: { group?: string }) => {
       const checks: DoctorCheck[] = [];
 
       // Check config file
@@ -55,8 +60,25 @@ export function registerDoctorCommand(program: Command): void {
         return;
       }
 
-      const toolIds = Object.keys(config.tools);
-      if (toolIds.length === 0) {
+      const group = opts.group;
+      const scoped = group !== undefined;
+      if (
+        scoped &&
+        (!Object.hasOwn(config.groups, group) || !config.groups[group].length)
+      ) {
+        throw new Error(
+          'Select a configured, nonempty group. Run "counselors groups list".',
+        );
+      }
+      const groups = scoped ? { [group]: config.groups[group] } : config.groups;
+      const toolIds = scoped
+        ? [...new Set(config.groups[group])].filter((id) =>
+            Object.hasOwn(config.tools, id),
+          )
+        : Object.keys(config.tools);
+      const checkModel = createModelCheck();
+      const versions = new Map<string, string | null>();
+      if (!scoped && toolIds.length === 0) {
         checks.push({
           name: 'Tools configured',
           status: 'warn',
@@ -86,12 +108,15 @@ export function registerDoctorCommand(program: Command): void {
         }
 
         // Version check
-        const version = getBinaryVersion(binaryPath);
+        if (!versions.has(binaryPath))
+          versions.set(binaryPath, getBinaryVersion(binaryPath));
+        const version = versions.get(binaryPath) ?? null;
         const adapter = resolveAdapter(id, toolConfig);
-        if (
-          adapter.id === 'grok' &&
-          !grokProtocol(binaryPath, version, toolConfig.adapter === 'cursor')
-        ) {
+        const protocol =
+          adapter.id === 'grok'
+            ? grokProtocol(binaryPath, version, toolConfig.adapter === 'cursor')
+            : 'standard';
+        if (!protocol) {
           checks.push({
             name: `${id}: version`,
             status: 'fail',
@@ -112,6 +137,16 @@ export function registerDoctorCommand(program: Command): void {
           });
         }
 
+        if (scoped && protocol && protocol !== 'legacy-cursor') {
+          const result = await checkModel(
+            id,
+            toolConfig,
+            adapter.id,
+            binaryPath,
+          );
+          if (result) checks.push(result);
+        }
+
         // Read-only capability — always the adapter's *effective* level, not
         // its static default. Amp deep mode (Bash, a write-capable tool) and
         // Antigravity (whose read-only guarantee depends on what's actually
@@ -130,8 +165,8 @@ export function registerDoctorCommand(program: Command): void {
       }
 
       // Check amp settings files if any amp-based tool is configured
-      const hasAmp = Object.entries(config.tools).some(
-        ([id, t]) => (t.adapter ?? id) === 'amp',
+      const hasAmp = toolIds.some(
+        (id) => (config.tools[id].adapter ?? id) === 'amp',
       );
       if (hasAmp) {
         if (hasReadOnlyAmpSettings()) {
@@ -164,9 +199,8 @@ export function registerDoctorCommand(program: Command): void {
       }
 
       // Check groups reference valid tools
-      const groups = config.groups ?? {};
       for (const [groupName, members] of Object.entries(groups)) {
-        const invalid = members.filter((m) => !config.tools[m]);
+        const invalid = members.filter((m) => !Object.hasOwn(config.tools, m));
         if (invalid.length > 0) {
           checks.push({
             name: `group "${groupName}"`,
@@ -182,27 +216,29 @@ export function registerDoctorCommand(program: Command): void {
         }
       }
 
-      // Check for multiple installations
-      const detection = detectInstallation();
-      const sources: string[] = [];
-      if (detection.brewVersion) sources.push('homebrew');
-      if (detection.npmVersion) sources.push('npm');
-      // Check standalone paths independently of the detected method
-      const home = process.env.HOME ?? '';
-      const standalonePaths = [
-        join(home, '.local', 'bin', 'counselors'),
-        join(home, 'bin', 'counselors'),
-      ];
-      const hasStandalone = home && standalonePaths.some((p) => existsSync(p));
-      if (hasStandalone) sources.push('standalone');
-      if (sources.length > 1) {
-        checks.push({
-          name: 'Multiple installations',
-          status: 'warn',
-          message: `Found counselors via ${sources.join(', ')}. This may cause version conflicts.`,
-        });
+      if (!scoped) {
+        // Check for multiple installations
+        const detection = detectInstallation();
+        const sources: string[] = [];
+        if (detection.brewVersion) sources.push('homebrew');
+        if (detection.npmVersion) sources.push('npm');
+        // Check standalone paths independently of the detected method
+        const home = process.env.HOME ?? '';
+        const standalonePaths = [
+          join(home, '.local', 'bin', 'counselors'),
+          join(home, 'bin', 'counselors'),
+        ];
+        const hasStandalone =
+          home && standalonePaths.some((p) => existsSync(p));
+        if (hasStandalone) sources.push('standalone');
+        if (sources.length > 1) {
+          checks.push({
+            name: 'Multiple installations',
+            status: 'warn',
+            message: `Found counselors via ${sources.join(', ')}. This may cause version conflicts.`,
+          });
+        }
       }
-
       info(formatDoctorResults(checks));
 
       if (checks.some((c) => c.status === 'fail')) {

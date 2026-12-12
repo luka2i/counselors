@@ -376,3 +376,29 @@ describe('dispatch', () => {
     expect(reports[0].toolId).toBe('claude');
   });
 });
+
+it('shares the comparison deadline with both Amp usage probes', async () => {
+  const { captureAmpUsage } = await import('../../src/core/executor.js');
+  const usage = vi.mocked(captureAmpUsage);
+  usage
+    .mockClear()
+    .mockResolvedValueOnce('before')
+    .mockResolvedValueOnce('after');
+  const config = makeConfig({
+    amp: { binary: 'amp', readOnly: { level: 'bestEffort' } },
+  });
+  const deadlineMs = Date.now() + 4000;
+  const result = await dispatch({
+    config,
+    toolIds: ['amp'],
+    promptFilePath: '/tmp/prompt.md',
+    promptContent: 'compare',
+    outputDir: testDir,
+    readOnlyPolicy: 'bestEffort',
+    cwd: process.cwd(),
+    deadlineMs,
+    synthesis: true,
+  });
+  expect(result[0].status).toBe('success');
+  expect(usage.mock.calls).toEqual([[deadlineMs], [deadlineMs]]);
+});

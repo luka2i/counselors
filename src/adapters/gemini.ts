@@ -29,7 +29,9 @@ export class GeminiAdapter extends BaseAdapter {
       args.push(...req.extraFlags);
     }
 
-    if (req.readOnlyPolicy !== 'none') {
+    if (req.synthesis) {
+      args.push('--extensions', '', '--policy', './comparison.toml');
+    } else if (req.readOnlyPolicy !== 'none') {
       args.push(
         '--extensions',
         '',

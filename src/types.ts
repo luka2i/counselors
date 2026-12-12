@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { localOllamaHost } from './core/ollama.js';
 
 // ── Read-only levels ──
 
@@ -8,6 +9,16 @@ export type ReadOnlyLevel = 'enforced' | 'bestEffort' | 'none';
 
 export const ToolConfigSchema = z.object({
   binary: z.string(),
+  ollamaHost: z
+    .string()
+    .refine((value) => {
+      try {
+        return localOllamaHost(value) === value;
+      } catch {
+        return false;
+      }
+    }, 'Expected a local Ollama origin')
+    .optional(),
   adapter: z.string().optional(),
   readOnly: z.object({
     level: z.enum(['enforced', 'bestEffort', 'none']),
@@ -45,6 +56,7 @@ export type Config = z.infer<typeof ConfigSchema>;
 // ── Runtime types ──
 
 export interface RunRequest {
+  synthesis?: boolean;
   prompt: string;
   promptFilePath: string;
   toolId: string;
@@ -162,7 +174,36 @@ export interface RoundManifest {
 
 // ── Run manifest ──
 
+export interface BranchDiff {
+  base: string;
+  baseCommit: string;
+  mergeBase: string;
+  head: string;
+  truncated: boolean;
+}
+
+export interface SynthesisReport {
+  context: {
+    profiles: number;
+    successfulResponses: number;
+    omitted: string[];
+    budgetBytes: number;
+    usedBytes: number;
+    remainingBytes: number;
+  };
+  readOnlyPolicy: ReadOnlyLevel;
+  toolId: string;
+  sources: string[];
+  truncated: string[];
+  round?: number;
+  status: ToolReport['status'];
+  report?: ToolReport;
+  reason?: string;
+}
+
 export interface RunManifest {
+  synthesis?: SynthesisReport;
+  branchDiff?: BranchDiff;
   timestamp: string;
   slug: string;
   prompt: string;

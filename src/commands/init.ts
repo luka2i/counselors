@@ -175,11 +175,15 @@ export function registerInitCommand(program: Command): void {
         const d = discoveries.find((x) => x.adapter.id === id)!;
         const models = await selectModels(
           id,
-          setupModels(d.adapter, d.discovery.path),
+          await setupModels(d.adapter, d.discovery.path),
         );
 
         for (const model of models) {
           const cid = model.compoundId ?? compoundId(id, model.id);
+          if (configuredIds.includes(cid))
+            throw new Error(
+              `Multiple models map to "${cid}". Use tools add with distinct names.`,
+            );
           const toolConfig = {
             ...buildToolConfig(id, d.adapter, d.discovery.path!),
             adapter: id,

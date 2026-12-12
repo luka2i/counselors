@@ -8,7 +8,14 @@ import {
   statSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join, win32 } from 'node:path';
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  win32,
+} from 'node:path';
 import crossSpawn from 'cross-spawn';
 import {
   DISCOVERY_TIMEOUT,
@@ -69,6 +76,24 @@ export function buildBinaryCandidatesForScan(
  * 2. Manual scan of extended paths
  */
 export function findBinary(command: string): string | null {
+  // Saved profiles usually contain a full path. Check that exact location
+  // even if which/where is unavailable. Never substitute a different CLI.
+  const accessMode =
+    process.platform === 'win32' ? constants.F_OK : constants.X_OK;
+  if (isAbsolute(command)) {
+    for (const candidate of buildBinaryCandidatesForScan(
+      dirname(command),
+      basename(command),
+    )) {
+      try {
+        accessSync(candidate, accessMode);
+        if (statSync(candidate).isFile()) return candidate;
+      } catch {
+        // A Windows launcher may need a PATHEXT suffix.
+      }
+    }
+    return null;
+  }
   // Stage 1: which (Unix) / where (Windows)
   const lookupCmd = process.platform === 'win32' ? 'where' : 'which';
   try {
@@ -93,14 +118,12 @@ export function findBinary(command: string): string | null {
     ...getFnmPaths(),
   ];
   const uniqueSearchPaths = [...new Set(searchPaths)];
-  const accessMode =
-    process.platform === 'win32' ? constants.F_OK : constants.X_OK;
 
   for (const dir of uniqueSearchPaths) {
     for (const candidate of buildBinaryCandidatesForScan(dir, command)) {
       try {
         accessSync(candidate, accessMode);
-        return candidate;
+        if (statSync(candidate).isFile()) return candidate;
       } catch {
         // not found here, continue
       }
@@ -247,16 +270,18 @@ export function grokProtocol(
  * Get binary version via --version flag.
  */
 export function getBinaryVersion(binaryPath: string): string | null {
-  // Keep provider keys out of probes for ambiguous CLI names.
-  const env = grokAlias(binaryPath)
-    ? Object.fromEntries(
-        Object.entries(process.env).filter(([key]) =>
-          /^(PATH|PATHEXT|HOME|USERPROFILE|SystemRoot|ComSpec|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA)$/i.test(
-            key,
+  // Keep provider keys out of Grok discovery, including its shared aliases.
+  const env =
+    grokAlias(binaryPath) ||
+    /(?:^|[\\/])grok(?:\.(?:cmd|exe|bat|com))?$/i.test(binaryPath)
+      ? Object.fromEntries(
+          Object.entries(process.env).filter(([key]) =>
+            /^(PATH|PATHEXT|HOME|USERPROFILE|SystemRoot|ComSpec|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA)$/i.test(
+              key,
+            ),
           ),
-        ),
-      )
-    : undefined;
+        )
+      : undefined;
   const result = crossSpawn.sync(binaryPath, ['--version'], {
     env,
     timeout: VERSION_TIMEOUT,
