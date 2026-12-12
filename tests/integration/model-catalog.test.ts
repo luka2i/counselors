@@ -63,6 +63,93 @@ describe.skipIf(process.platform === 'win32')('catalog refresh', () => {
     writeFileSync(config, '{"tools":{},"groups":{"top":[]}}\n');
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
+  it('compares successful snapshots by ID and never infers removals after failure', () => {
+    const list = join(home, 'items');
+    install(
+      'opencode',
+      `if(args==='models --pure')console.log(fs.readFileSync('items','utf8'))`,
+    );
+    writeFileSync(list, 'org/old\norg/kept');
+    const first = models('opencode', '--changes').opencode;
+    expect(first.changes).toEqual({
+      status: 'baseline',
+      previousCheckedAt: null,
+      added: [],
+      removed: [],
+      saved: true,
+    });
+    expect(first.models).toBeUndefined();
+    writeFileSync(list, 'org/kept\norg/new\norg/new');
+    const changed = models('opencode', '--changes', '--details').opencode;
+    expect(changed.changes).toEqual({
+      status: 'compared',
+      previousCheckedAt: first.checkedAt,
+      added: ['org/new'],
+      removed: ['org/old'],
+      saved: true,
+    });
+    expect(changed.models.map((m: { id: string }) => m.id)).toEqual([
+      'default',
+      'org/kept',
+      'org/new',
+    ]);
+    const cached = models('opencode', '--offline', '--details').opencode;
+    expect(cached.changes).toBeUndefined();
+    expect(cached.models).toEqual(changed.models);
+    writeFileSync(list, 'unreadable');
+    expect(models('opencode', '--changes').opencode).toMatchObject({
+      status: 'stale',
+      changes: { status: 'unavailable', saved: false, added: [], removed: [] },
+    });
+    writeFileSync(list, 'org/new\norg/kept');
+    expect(models('opencode', '--changes').opencode.changes).toMatchObject({
+      status: 'compared',
+      added: [],
+      removed: [],
+      previousCheckedAt: changed.checkedAt,
+    });
+    writeFileSync(list, 'org/again');
+    const text = execFileSync(
+      process.execPath,
+      [cli, 'tools', 'models', 'opencode', '--changes'],
+      options(),
+    );
+    expect(text).toContain('+ org/again');
+    expect(text).toContain('- org/kept');
+    expect(text).toContain('- org/new');
+    expect(text).not.toContain('default');
+  }, 15000);
+  it('separates empty, unavailable and different catalog sources', () => {
+    install('lms', `console.log(fs.readFileSync('items','utf8'))`);
+    const list = join(home, 'items');
+    writeFileSync(list, '["org/one"]');
+    models('lmstudio');
+    writeFileSync(list, '[]');
+    expect(models('lmstudio', '--changes').lmstudio.changes).toMatchObject({
+      status: 'compared',
+      removed: ['org/one'],
+    });
+    install('codex', `console.log('["model1"]')`);
+    models('codex');
+    install('codex', 'process.exit(1)');
+    writeFileSync(join(home, 'models_cache.json'), '["model2"]');
+    expect(models('codex', '--changes').codex.changes).toMatchObject({
+      status: 'source-changed',
+      added: [],
+      removed: [],
+    });
+    expect(models('amp', '--changes').amp.changes).toMatchObject({
+      status: 'unavailable',
+      removed: [],
+    });
+    const invalid = spawnSync(
+      process.execPath,
+      [cli, 'tools', 'models', '--offline', '--changes'],
+      options(),
+    );
+    expect(invalid.status).toBe(1);
+    expect(invalid.stderr).toContain('--offline');
+  }, 15000);
   it('uses a six-hour cache, refreshes on demand and keeps the last good result on errors', () => {
     const original = readFileSync(config, 'utf8');
     const file = join(cache, 'opencode.json');

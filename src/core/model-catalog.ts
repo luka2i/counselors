@@ -18,7 +18,7 @@ import { localOllamaHost } from './ollama.js';
 
 type Preset = ToolAdapter['models'][number];
 type Provider = Pick<ToolAdapter, 'id' | 'models' | 'commands'>;
-type Options = { refresh?: boolean; offline?: boolean };
+type Options = { refresh?: boolean; offline?: boolean; changes?: boolean };
 export const localProviders: Provider[] = [
   { id: 'ollama', commands: ['ollama'], models: [] },
   { id: 'lmstudio', commands: ['lms'], models: [] },
@@ -107,15 +107,51 @@ function readCache(file: string, provider: string) {
   }
 }
 
+type Snapshot = z.infer<typeof schema>;
+type CatalogChanges = {
+  status: 'baseline' | 'compared' | 'source-changed' | 'unavailable';
+  previousCheckedAt: string | null;
+  added: string[];
+  removed: string[];
+  saved: boolean;
+};
+
+function catalogChanges(
+  previous: Snapshot | undefined,
+  current?: Snapshot,
+  saved = false,
+): CatalogChanges {
+  const previousCheckedAt = previous
+    ? new Date(previous.checkedAt).toISOString()
+    : null;
+  const empty = { previousCheckedAt, saved, added: [], removed: [] };
+  if (!current) return { ...empty, status: 'unavailable' };
+  if (!previous) return { ...empty, status: 'baseline' };
+  // Switching between a CLI and a provider cache can change the scope.
+  // Only compare successful snapshots of the same source and endpoint.
+  if (previous.source !== current.source)
+    return { ...empty, status: 'source-changed' };
+  const before = new Set(previous.entries.map((m) => m.id));
+  const after = new Set(current.entries.map((m) => m.id));
+  return {
+    status: 'compared',
+    previousCheckedAt,
+    saved,
+    added: [...after].filter((id) => !before.has(id)).sort(),
+    removed: [...before].filter((id) => !after.has(id)).sort(),
+  };
+}
+
 export interface Catalog {
+  changes?: CatalogChanges;
   models: Preset[];
   source: string;
   status: 'updated' | 'cached' | 'stale' | 'fallback' | 'unavailable';
   checkedAt: string | null;
 }
 
-// Discovery is limited to model selection and setup. A normal dispatch must
-// not launch extra tools or mutate saved profiles.
+// Listing and setup update snapshots. Diagnostics read provider metadata
+// separately, and ordinary dispatch never refreshes models.
 export async function loadCatalog(
   adapter: Provider,
   opts: Options = {},
@@ -127,7 +163,8 @@ export async function loadCatalog(
   const cache = readCache(file, provider);
   const local = localProviders.some((p) => p.id === provider);
   const fresh = cache && Date.now() - cache.checkedAt < TTL;
-  const attempt = !opts.offline && (opts.refresh || local || !fresh);
+  const attempt =
+    !opts.offline && (opts.refresh || opts.changes || local || !fresh);
   if (attempt) {
     try {
       if (binary === undefined)
@@ -147,13 +184,18 @@ export async function loadCatalog(
           ? { ollamaHost: localOllamaHost() ?? 'default' }
           : {}),
       });
+      let saved = false;
       try {
         mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
         safeWriteFile(file, JSON.stringify(data), { mode: 0o600 });
+        saved = true;
       } catch {
         /* A read-only config directory still allows live discovery. */
       }
       return {
+        ...(opts.changes
+          ? { changes: catalogChanges(cache, data, saved) }
+          : {}),
         status: 'updated',
         source: data.source,
         checkedAt: new Date(checkedAt).toISOString(),
@@ -163,14 +205,17 @@ export async function loadCatalog(
       /* Do not expose raw CLI stderr or discard a working cache. */
     }
   }
+  const changes = opts.changes ? { changes: catalogChanges(cache) } : {};
   if (cache)
     return {
+      ...changes,
       status: fresh && !attempt ? 'cached' : 'stale',
       source: cache.source,
       checkedAt: new Date(cache.checkedAt).toISOString(),
       models: choices(adapter, cache.entries),
     };
   return {
+    ...changes,
     models: adapter.models,
     source: adapter.models.length ? 'built-in' : 'none',
     status: adapter.models.length ? 'fallback' : 'unavailable',
