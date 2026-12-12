@@ -119,7 +119,7 @@ async function addBuiltInTool(
 
   const selectedModel = await selectModelDetails(
     toolId,
-    setupModels(adapter, discovery.path),
+    await setupModels(adapter, discovery.path),
   );
 
   let extraFlags: string[] | undefined;

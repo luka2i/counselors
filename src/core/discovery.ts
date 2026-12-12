@@ -247,16 +247,18 @@ export function grokProtocol(
  * Get binary version via --version flag.
  */
 export function getBinaryVersion(binaryPath: string): string | null {
-  // Keep provider keys out of probes for ambiguous CLI names.
-  const env = grokAlias(binaryPath)
-    ? Object.fromEntries(
-        Object.entries(process.env).filter(([key]) =>
-          /^(PATH|PATHEXT|HOME|USERPROFILE|SystemRoot|ComSpec|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA)$/i.test(
-            key,
+  // Keep provider keys out of Grok discovery, including its shared aliases.
+  const env =
+    grokAlias(binaryPath) ||
+    /(?:^|[\\/])grok(?:\.(?:cmd|exe|bat|com))?$/i.test(binaryPath)
+      ? Object.fromEntries(
+          Object.entries(process.env).filter(([key]) =>
+            /^(PATH|PATHEXT|HOME|USERPROFILE|SystemRoot|ComSpec|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA)$/i.test(
+              key,
+            ),
           ),
-        ),
-      )
-    : undefined;
+        )
+      : undefined;
   const result = crossSpawn.sync(binaryPath, ['--version'], {
     env,
     timeout: VERSION_TIMEOUT,

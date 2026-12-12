@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- Refresh model catalogs for all seven built-in adapters and both local runtimes when listing or selecting models. Check the source and timestamp with `tools models --details`, force a check with `--refresh`, or read saved presets with `--offline`.
+- Choose an installed Ollama or LM Studio model interactively with `tools add-local`. The existing explicit model argument still works in scripts.
+
 ## 0.7.0
 
 ### Added

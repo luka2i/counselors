@@ -87,17 +87,17 @@ An **adapter** knows how to launch a CLI. A **profile** is a saved combination o
 
 | Provider | Executable | Profile from `init --auto` | How model selection works |
 | --- | --- | --- | --- |
-| [Claude Code](https://code.claude.com/docs/en/overview) | `claude` | `claude-default` | CLI default, aliases, or built-in presets |
-| [OpenAI Codex](https://github.com/openai/codex) | `codex` | `codex-gpt-6.2-sol` | Explicit model preset |
+| [Claude Code](https://code.claude.com/docs/en/overview) | `claude` | `claude-default` | CLI default, aliases, or named models |
+| [OpenAI Codex](https://github.com/openai/codex) | `codex` | `codex-gpt-6.2-sol` | Explicit model ID |
 | [Grok Build](https://docs.grok.com/build/whats-new) | `grok` or a verified alias | `grok-default` | CLI default or a model from the installed CLI |
 | [Antigravity](https://antigravity.google/docs/cli/install) | `agy` | `antigravity-default` | CLI default or a model from the installed CLI |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | `gemini` | Choose manually | Built-in presets for eligible accounts |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | `gemini` | Choose manually | Model IDs for eligible accounts |
 | [Amp](https://ampcode.com/) | `amp` | `amp-default` | Configured default, model ID, or legacy mode |
 | [OpenCode 1.x](https://opencode.ai/docs/cli/) | `opencode` | `opencode-default` | CLI default or a full `provider/model` ID |
 | [Ollama](https://ollama.com/) and [LM Studio](https://lmstudio.ai/docs/cli) | `ollama` or `lms` | Add manually | Exact local model ID |
 | Custom CLI | Your executable | Add manually | Your flags and input format |
 
-Inspect the built-in catalogs before choosing a model. Grok Build, Antigravity and OpenCode also query their installed CLIs and fall back to the default entry if discovery fails. A listed model can still require a different account or plan.
+Inspect the catalogs before choosing a model. A listed model can still require a different account or plan.
 
 ```bash
 counselors tools models
@@ -106,6 +106,39 @@ counselors tools models antigravity --json
 ```
 
 For interactive setup, use `counselors init` without `--auto`. The `counselors tools add` wizard lets you add a model or a custom executable later. A custom tool can receive the prompt over stdin or a request to read a file. Grok Build can use the CLI login or `XAI_API_KEY`.
+
+### Automatic model catalogs in the v0.8.0 preview
+
+The [v0.8.0 plan](docs/roadmap-v0.8.0.md) starts with model discovery. The examples below use a build from this branch. The latest stable release, v0.7.0, already queries Grok Build, Antigravity and OpenCode.
+
+```bash
+npm ci
+npm run build
+node dist/cli.js tools models --details
+node dist/cli.js tools models codex --refresh --json --details
+node dist/cli.js tools models --offline --json
+```
+
+Listing models or opening the interactive `init` or `tools add` picker refreshes the requested provider when its snapshot is missing or six hours old. Ollama and LM Studio are checked every time. In a terminal, omit the model ID from `tools add-local` to choose an installed model. Scripts should supply the exact ID.
+
+| Provider | Discovery source |
+| --- | --- |
+| Claude Code | Most recently modified local Claude Code model catalog, plus stable aliases |
+| Codex | Visible entries from `codex debug models`, then the local Codex model cache |
+| Gemini CLI | Model constants read as text from supported npm bundles |
+| Grok Build | `grok models` or the same command on a verified unified alias |
+| Antigravity | `agy models` |
+| Amp | `amp models --json` with a signed-in CLI, plus existing mode presets |
+| OpenCode | `opencode models --pure` |
+| Ollama | `ollama list`, then local registry manifests when no custom host is set |
+| LM Studio | `lms ls --llm --json` |
+
+- `--refresh` checks the source immediately. Provider CLIs may contact their services. Counselors sends no inference prompt.
+- `--offline` only reads saved Counselors snapshots and built-in defaults. It never launches a provider. Use it separately from `--refresh`.
+- `--json` keeps the provider-to-array format. Add `--details` for `models`, `source`, `status` and `checkedAt`. The timestamp records when Counselors successfully read that source. A vendor cache or installed bundle may itself be older.
+- A failed check keeps the last successful list as `stale`. With no snapshot, the provider shows built-in presets (`fallback`) or `unavailable`. An empty list from a working local runtime means it reported no installed models.
+
+Snapshots live in `model-cache/` beside `config.json`. Refreshing never rewrites saved profiles or groups. Use `--refresh` after changing accounts or provider settings. The catalog does not verify quotas or model access. Custom executables have no common discovery protocol and are never probed by this command. `init --auto` keeps its recommended defaults. `run` and `loop` do no catalog discovery.
 
 ### Grok Build and OpenCode
 
@@ -124,7 +157,7 @@ counselors tools add opencode
 
 - **Existing Cursor profiles.** Custom tools keep their configured command. Early v0.7.0 preview profiles with `"adapter": "cursor"` can still use the dated legacy `cursor-agent` CLI in sandboxed Ask mode by default. A saved alias that switches to the unified CLI uses the Grok Build protocol. No second provider is added for Cursor.
 - **OpenCode** uses `opencode run --pure` with the prompt on stdin. Use a 1.x CLI that supports `--pure` (tested with 1.19.6). OpenCode 2.5.1 rejects this flag. The adapter requests read access and denies edits, shell commands and access outside the project by default.
-- Both providers offer the CLI default when model discovery fails. Strict reviews skip both providers.
+- Both providers keep the CLI default available. Strict reviews skip both providers.
 
 ## Compare four answers
 
