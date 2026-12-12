@@ -8,13 +8,14 @@ import type {
   RunRequest,
   ToolReport,
 } from '../types.js';
-import { debug, warn } from '../ui/logger.js';
+import { debug } from '../ui/logger.js';
 import {
   captureAmpUsage,
   computeAmpCostFromSnapshots,
   execute,
 } from './executor.js';
 import { safeWriteFile } from './fs-utils.js';
+import { eligibleToolIds } from './read-only.js';
 
 export interface ProgressEvent {
   toolId: string;
@@ -54,33 +55,7 @@ export async function dispatch(
   } = options;
   const limit = pLimit(config.defaults.maxParallel);
 
-  // Filter tools based on read-only policy
-  const eligibleTools = toolIds.filter((id) => {
-    const toolConfig = config.tools[id];
-    if (!toolConfig) {
-      warn(`Tool "${id}" not configured, skipping.`);
-      return false;
-    }
-
-    if (readOnlyPolicy === 'enforced') {
-      const adapter = resolveAdapter(id, toolConfig);
-      const effectiveLevel = adapter.getEffectiveReadOnlyLevel
-        ? adapter.getEffectiveReadOnlyLevel(toolConfig)
-        : adapter.readOnly.level;
-      if (effectiveLevel !== 'enforced') {
-        warn(
-          `Skipping "${id}" — read-only level is "${effectiveLevel}", policy requires "enforced".`,
-        );
-        return false;
-      }
-    }
-
-    return true;
-  });
-
-  if (eligibleTools.length === 0) {
-    throw new Error('No eligible tools after read-only policy filtering.');
-  }
+  const eligibleTools = eligibleToolIds(config, toolIds, readOnlyPolicy);
 
   const tasks = eligibleTools.map((id) =>
     limit(async (): Promise<ToolReport> => {
@@ -104,11 +79,15 @@ export async function dispatch(
         extraFlags: toolConfig.extraFlags,
       };
 
-      const invocation = adapter.buildInvocation(req);
-
       // Amp cost tracking: capture usage before
       const isAmp = (toolConfig.adapter ?? id) === 'amp';
       const usageBefore = isAmp ? await captureAmpUsage() : null;
+
+      // A queued profile's permissions may have changed while waiting.
+      if (readOnlyPolicy === 'enforced') {
+        eligibleToolIds(config, [id], readOnlyPolicy);
+      }
+      const invocation = adapter.buildInvocation(req);
 
       debug(`Dispatching ${id}`);
       const result = await execute(invocation, toolTimeoutMs, (pid) => {

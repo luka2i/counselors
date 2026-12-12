@@ -2,13 +2,15 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveAdapter } from '../adapters/index.js';
-import type { Config } from '../types.js';
+import type { Config, ReadOnlyLevel } from '../types.js';
 import type { ProgressEvent } from './dispatcher.js';
 import { execute } from './executor.js';
+import { eligibleToolIds } from './read-only.js';
 import { buildToolReport } from './text-utils.js';
 
 export interface PromptWriterOptions {
   config: Config;
+  readOnlyPolicy?: ReadOnlyLevel;
   toolId: string;
   cwd: string;
   userInput: string;
@@ -44,6 +46,9 @@ export async function writePrompt(
     throw new Error(`Tool "${toolId}" not configured for prompt writing.`);
   }
 
+  // Recheck dynamic permissions before each phase, even after discovery.
+  const policy = options.readOnlyPolicy ?? config.defaults.readOnly;
+  eligibleToolIds(config, [toolId], policy);
   const adapter = resolveAdapter(toolId, toolConfig);
 
   const prompt = `You are a prompt-writing agent. Your job is to write a detailed prompt that other AI coding agents will follow to analyze a software project.
@@ -69,23 +74,23 @@ Output ONLY the prompt text. Do not include any meta-commentary, markdown fences
 
   const tmpDir = mkdtempSync(join(tmpdir(), 'counselors-prompt-writer-'));
   const promptFile = join(tmpDir, 'meta-prompt.md');
-  writeFileSync(promptFile, prompt, 'utf-8');
-
   const timeout = toolConfig.timeout ?? config.defaults.timeout;
-  const invocation = adapter.buildInvocation({
-    prompt,
-    promptFilePath: promptFile,
-    toolId,
-    outputDir: tmpDir,
-    readOnlyPolicy: 'enforced',
-    timeout,
-    cwd,
-    binary: toolConfig.binary,
-    extraFlags: toolConfig.extraFlags,
-  });
-
   let result;
   try {
+    writeFileSync(promptFile, prompt, 'utf-8');
+
+    const invocation = adapter.buildInvocation({
+      prompt,
+      promptFilePath: promptFile,
+      toolId,
+      outputDir: tmpDir,
+      readOnlyPolicy: policy === 'enforced' ? 'enforced' : 'bestEffort',
+      timeout,
+      cwd,
+      binary: toolConfig.binary,
+      extraFlags: toolConfig.extraFlags,
+    });
+
     result = await execute(invocation, timeout * 1000, (pid) => {
       onProgress?.({ toolId, event: 'started', pid });
     });

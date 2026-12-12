@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AmpAdapter,
@@ -10,7 +10,12 @@ import type { RunRequest } from '../../../src/types.js';
 
 vi.mock('node:fs', async () => {
   const actual = await vi.importActual<typeof import('node:fs')>('node:fs');
-  return { ...actual, existsSync: vi.fn(() => true) };
+  return {
+    ...actual,
+    existsSync: vi.fn(() => true),
+    lstatSync: vi.fn(),
+    readFileSync: vi.fn(),
+  };
 });
 
 describe('AmpAdapter', () => {
@@ -29,6 +34,61 @@ describe('AmpAdapter', () => {
 
   beforeEach(() => {
     vi.mocked(existsSync).mockReturnValue(true);
+    vi.mocked(lstatSync).mockReturnValue({
+      isFile: () => true,
+      size: 50,
+    } as ReturnType<typeof lstatSync>);
+    vi.mocked(readFileSync).mockReturnValue('{"amp.tools.enable":["Read"]}');
+  });
+
+  it.each([
+    '{',
+    '{}',
+    '{"amp.tools.enable":[]}',
+    '{"amp.tools.enable":["Bash"]}',
+    '{"amp.tools.enable":["Read"],"other":true}',
+  ])('refuses strict mode for settings %s', (settings) => {
+    vi.mocked(readFileSync).mockReturnValue(settings);
+    expect(
+      adapter.getEffectiveReadOnlyLevel({
+        binary: 'amp',
+        readOnly: { level: 'enforced' },
+      }),
+    ).toBe('bestEffort');
+    expect(() =>
+      adapter.buildInvocation({ ...baseRequest, readOnlyPolicy: 'enforced' }),
+    ).toThrow(/cannot enforce/);
+  });
+
+  it('rechecks settings before launching a strict invocation', () => {
+    const config = { binary: 'amp', readOnly: { level: 'enforced' as const } };
+    expect(adapter.getEffectiveReadOnlyLevel(config)).toBe('enforced');
+    expect(
+      adapter.buildInvocation({ ...baseRequest, readOnlyPolicy: 'enforced' })
+        .args,
+    ).toContain('--settings-file');
+    vi.mocked(lstatSync).mockImplementation(() => {
+      throw new Error('missing');
+    });
+    expect(adapter.getEffectiveReadOnlyLevel(config)).toBe('bestEffort');
+    expect(() =>
+      adapter.buildInvocation({ ...baseRequest, readOnlyPolicy: 'enforced' }),
+    ).toThrow(/cannot enforce/);
+  });
+
+  it.each([
+    '--mode=deep',
+    '--settings-file=custom.json',
+    '--dangerously-allow-all',
+    '--',
+  ])('rejects conflicting flag %s in strict mode', (flag) => {
+    expect(() =>
+      adapter.buildInvocation({
+        ...baseRequest,
+        extraFlags: [flag],
+        readOnlyPolicy: 'enforced',
+      }),
+    ).toThrow(/cannot enforce/);
   });
 
   it('has correct metadata', () => {

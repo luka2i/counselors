@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import ampDeepSettings from '../../assets/amp-deep-settings.json';
 import ampReadonlySettings from '../../assets/amp-readonly-settings.json';
 import {
@@ -20,4 +20,25 @@ export function copyAmpSettings(): void {
     `${JSON.stringify(ampDeepSettings, null, 2)}\n`,
     { mode: CONFIG_FILE_MODE },
   );
+}
+
+// Strict mode trusts only a nonempty subset of the bundled read-only
+// allowlist. Unknown settings can change the effective permissions.
+export function hasReadOnlyAmpSettings(): boolean {
+  try {
+    const stat = lstatSync(AMP_SETTINGS_FILE);
+    if (!stat.isFile() || stat.size > 64 * 1024) return false;
+    const settings = JSON.parse(readFileSync(AMP_SETTINGS_FILE, 'utf8'));
+    const tools = settings?.['amp.tools.enable'];
+    return (
+      Array.isArray(tools) &&
+      tools.length > 0 &&
+      Object.keys(settings).length === 1 &&
+      tools.every((tool) =>
+        ampReadonlySettings['amp.tools.enable'].includes(tool),
+      )
+    );
+  } catch {
+    return false;
+  }
 }

@@ -18,7 +18,10 @@ const READ_ONLY_STRICTNESS: Record<ReadOnlyLevel, number> = {
 };
 
 /** Return the stricter of two read-only levels. */
-function stricterReadOnly(a: ReadOnlyLevel, b: ReadOnlyLevel): ReadOnlyLevel {
+export function stricterReadOnly(
+  a: ReadOnlyLevel,
+  b: ReadOnlyLevel,
+): ReadOnlyLevel {
   return READ_ONLY_STRICTNESS[a] >= READ_ONLY_STRICTNESS[b] ? a : b;
 }
 
