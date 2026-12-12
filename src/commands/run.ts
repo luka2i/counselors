@@ -8,7 +8,7 @@ import {
   minimalFlags,
   prepareMinimal,
 } from '../core/minimal.js';
-import { generateSlug } from '../core/prompt-builder.js';
+import { generateSlug, promptDigest } from '../core/prompt-builder.js';
 import { eligibleToolIds } from '../core/read-only.js';
 import { synthesize } from '../core/synthesis.js';
 import { parseRetries } from '../core/timing.js';
@@ -84,24 +84,23 @@ export function registerRunCommand(program: Command): void {
         // Resolve tools
         const resolved = await resolveTools(opts, cwd);
         if (!resolved) return;
-        const { config } = resolved;
 
         // Resolve read-only policy
         const readOnlyPolicy = resolveReadOnlyPolicy(
           opts.readOnly,
-          config,
+          resolved.config,
           opts.minimal || opts.minimalStrict,
         );
         if (!readOnlyPolicy) return;
 
         const toolIds = eligibleToolIds(
-          config,
+          resolved.config,
           resolved.toolIds,
           readOnlyPolicy,
         );
 
-        const minimal = prepareMinimal(
-          config,
+        const { minimal, config } = prepareMinimal(
+          resolved.config,
           [
             ...(opts.minimalStrict ? resolved.toolIds : toolIds),
             opts.synthesize,
@@ -196,6 +195,7 @@ export function registerRunCommand(program: Command): void {
           timestamp: new Date().toISOString(),
           slug,
           prompt: promptLabel,
+          promptSha256: promptDigest(promptContent),
           promptSource,
           readOnlyPolicy,
           branchDiff: prompt.branchDiff,

@@ -1,4 +1,4 @@
-import { copyFileSync, readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { isBuiltInTool, resolveAdapter } from '../adapters/index.js';
 import { RUN_MARKER } from '../constants.js';
@@ -357,25 +357,21 @@ export function createOutputDir(
     const fileDir = dirname(absFile);
     const resolvedBase = resolve(cwd, baseDir);
 
-    // If the prompt file already lives inside a subdir of baseDir,
-    // reuse that directory instead of creating a duplicate.
+    // Only a fresh prompt directory may be reused. A different input file
+    // must never share reports with a stale prompt.md or a previous run.
     if (
       fileDir.startsWith(resolvedBase + sep) &&
       fileDir !== resolvedBase &&
-      // A fresh mkdir prompt can be reused. Never overwrite prior reports
-      // or follow an existing synthesis entry on a repeated comparison.
-      (!opts.synthesize ||
-        (basename(absFile) === 'prompt.md' &&
-          readdirSync(fileDir).every(
-            (name) => name === 'prompt.md' || name === RUN_MARKER,
-          )))
+      basename(absFile) === 'prompt.md' &&
+      lstatSync(fileDir).isDirectory() &&
+      lstatSync(absFile).isFile() &&
+      readdirSync(fileDir).every(
+        (name) => name === 'prompt.md' || name === RUN_MARKER,
+      ) &&
+      readFileSync(absFile, 'utf8') === promptContent
     ) {
       return { outputDir: fileDir, promptFilePath: absFile };
     }
-    const outputDir = resolveOutputDir(baseDir, slug);
-    const promptFilePath = resolve(outputDir, 'prompt.md');
-    copyFileSync(absFile, promptFilePath);
-    return { outputDir, promptFilePath };
   }
 
   const outputDir = resolveOutputDir(baseDir, slug);

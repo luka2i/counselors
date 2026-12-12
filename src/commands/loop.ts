@@ -158,12 +158,11 @@ export function registerLoopCommand(program: Command): void {
       // Resolve tools
       const resolved = await resolveTools(opts, cwd);
       if (!resolved) return;
-      const { config } = resolved;
 
       // Resolve read-only policy
       let readOnlyPolicy = resolveReadOnlyPolicy(
         opts.readOnly,
-        config,
+        resolved.config,
         opts.minimal || opts.minimalStrict,
       );
       if (!readOnlyPolicy) return;
@@ -241,10 +240,14 @@ export function registerLoopCommand(program: Command): void {
         }
       }
 
-      const toolIds = eligibleToolIds(config, resolved.toolIds, readOnlyPolicy);
+      const toolIds = eligibleToolIds(
+        resolved.config,
+        resolved.toolIds,
+        readOnlyPolicy,
+      );
 
-      const minimal = prepareMinimal(
-        config,
+      const { minimal, config } = prepareMinimal(
+        resolved.config,
         [...(opts.minimalStrict ? resolved.toolIds : toolIds), opts.synthesize],
         opts,
       );

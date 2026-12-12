@@ -26,10 +26,18 @@ import {
 import { dispatch } from './dispatcher.js';
 import { safeWriteFile } from './fs-utils.js';
 import { readCatalogFile } from './model-sources.js';
+import { promptDigest } from './prompt-builder.js';
 import { shutdown } from './timing.js';
 
 const savedRun = z.object({
   rounds: z.never().optional(),
+  promptSha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  prompt: z.string().optional(),
+  promptSource: z.enum(['inline', 'file', 'stdin']).optional(),
+  slug: z.string().optional(),
   tools: z.array(z.object({ toolId: z.string(), status: z.string() })),
 });
 
@@ -39,6 +47,32 @@ export function savedAnswers(folder: string, ids: string[]) {
     JSON.parse(readCatalogFile(join(folder, 'run.json'), 1024 * 1024)),
   );
   if (!data.success) throw new Error('Expected a single-round run directory.');
+  const question = readCatalogFile(join(folder, 'prompt.md'), 4 * 1024 * 1024);
+  const { promptSha256, prompt, promptSource, slug } = data.data;
+  if (!question.trim()) throw new Error('Empty saved question.');
+  if (promptSha256) {
+    if (promptDigest(question) !== promptSha256)
+      throw new Error('Saved prompt.md differs from the original question.');
+  } else {
+    // Older runs could reuse a folder for any -f input without updating
+    // prompt.md. Only accept canonical inputs or a matching generated run.
+    const generated =
+      slug &&
+      /^\d{10}-[a-z0-9-]+$/.test(slug) &&
+      (basename(folder) === slug ||
+        (basename(folder).startsWith(`${slug}-`) &&
+          /^[a-zA-Z0-9]{6}$/.test(basename(folder).slice(slug.length + 1))));
+    if (
+      !promptSource ||
+      (promptSource === 'file' &&
+        prompt !== 'file:prompt.md' &&
+        prompt !== 'Council question (prompt.md)' &&
+        !generated)
+    )
+      throw new Error(
+        'Ambiguous legacy question. Run again with a fresh prompt.md.',
+      );
+  }
   const answers = new Map<string, string>();
   for (const id of ids) {
     if (!SAFE_ID_RE.test(id)) throw new Error('Invalid saved profile ID.');
@@ -52,10 +86,7 @@ export function savedAnswers(folder: string, ids: string[]) {
     if (!text) throw new Error(`Empty saved answer for ${id}.`);
     answers.set(id, text);
   }
-  return {
-    answers,
-    question: readCatalogFile(join(folder, 'prompt.md'), 4 * 1024 * 1024),
-  };
+  return { answers, question };
 }
 
 export interface CouncilPlan {
@@ -239,6 +270,7 @@ export async function runCouncil(
           timestamp: new Date().toISOString(),
           slug: basename(outputDir),
           prompt: 'Council question (prompt.md)',
+          promptSha256: promptDigest(question),
           promptSource,
           tools: result.answers,
           minimal: plan.minimal,
@@ -253,11 +285,6 @@ export async function runCouncil(
   if (answers.size !== members.length || shutdown.signal.aborted)
     return stop('Incomplete answer round. No votes requested.');
   save();
-  // A serialized review cannot contain more UTF-16 units than its byte
-  // budget. Keep one extra unit so reportRecord still marks clipped data.
-  for (const [id, text] of answers)
-    answers.set(id, text.slice(0, budgetBytes + 1));
-  question = question.trim().slice(0, budgetBytes + 1);
   const folder = join(outputDir, 'ballots');
   mkdirSync(folder, { mode: 0o700 });
   const jobs = plan.judge

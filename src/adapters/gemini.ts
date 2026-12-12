@@ -57,7 +57,7 @@ export class GeminiAdapter extends BaseAdapter {
     return {
       cmd: req.binary ?? 'gemini',
       args,
-      stdin: req.minimal ? req.prompt : prompt,
+      stdin: req.minimal || req.council ? req.prompt : prompt,
       cwd: req.cwd,
     };
   }

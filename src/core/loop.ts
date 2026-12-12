@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { Config, ReadOnlyLevel, RoundManifest } from '../types.js';
+import { truncateUtf8 } from './context.js';
 import type { ProgressEvent } from './dispatcher.js';
 import { dispatch } from './dispatcher.js';
 import { clearSigintExit } from './executor.js';
@@ -154,9 +155,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
                 options.onReportText?.(id, text);
                 if (!needsText || !contextBytes) return;
                 const limit = Math.floor(contextBytes / MAX_PRIOR_REPORT_REFS);
-                const excerpt = Buffer.from(text)
-                  .subarray(0, limit)
-                  .toString('utf8');
+                const excerpt = truncateUtf8(text, limit);
                 priorText.push(`Round ${round}, ${id}:\n${excerpt}`);
                 if (priorText.length > MAX_PRIOR_REPORT_REFS) priorText.shift();
               }

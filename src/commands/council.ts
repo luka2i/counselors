@@ -101,7 +101,7 @@ async function council(promptArg: string | undefined, opts: Options) {
   const weights = parseWeights(opts.weights);
   const resolved = await resolveTools({ ...opts, distinctProfiles: true }, cwd);
   if (!resolved) return;
-  const { toolIds: members, config } = resolved;
+  const { toolIds: members } = resolved;
   const minimum = opts.judge ? 2 : 3;
   if (members.length < minimum || members.length > 12)
     throw new Error(`Select ${minimum}–12 distinct profiles.`);
@@ -122,13 +122,13 @@ async function council(promptArg: string | undefined, opts: Options) {
     opts.judge !== undefined
       ? {}
       : councilRoles(
-          config,
+          resolved.config,
           members,
           {
             ...opts,
             chair: opts.synthesize !== undefined ? 'none' : opts.chair,
           },
-          groupRoles(config, opts.group),
+          groupRoles(resolved.config, opts.group),
         );
   const voters = opts.judge
     ? [opts.judge]
@@ -142,24 +142,24 @@ async function council(promptArg: string | undefined, opts: Options) {
     throw new Error('A profile name conflicts with a council output file.');
   if (opts.synthesize && answerOnly?.includes(opts.synthesize))
     throw new Error('An answer-only profile cannot be the final writer.');
-  const requested = resolveReadOnlyPolicy(opts.readOnly, config);
+  const requested = resolveReadOnlyPolicy(opts.readOnly, resolved.config);
   if (!requested) return;
   const policy = stricterReadOnly(
-    stricterReadOnly(requested, config.defaults.readOnly),
+    stricterReadOnly(requested, resolved.config.defaults.readOnly),
     'bestEffort',
   );
   for (const id of new Set([...members, opts.judge, finalWriter])) {
     if (id === undefined) continue;
-    if (!SAFE_ID_RE.test(id) || !Object.hasOwn(config.tools, id))
+    if (!SAFE_ID_RE.test(id) || !Object.hasOwn(resolved.config.tools, id))
       throw new Error('Choose a configured council profile.');
     if (!opts.from || voters.includes(id) || id === finalWriter) {
-      eligibleToolIds(config, [id], policy);
-      const tool = config.tools[id];
+      eligibleToolIds(resolved.config, [id], policy);
+      const tool = resolved.config.tools[id];
       resolveAdapter(id, tool).validateRestrictedFlags?.(tool.extraFlags ?? []);
     }
   }
-  const minimal = prepareMinimal(
-    config,
+  const { minimal, config } = prepareMinimal(
+    resolved.config,
     [...(opts.from ? [] : members), ...voters, finalWriter],
     opts,
   );

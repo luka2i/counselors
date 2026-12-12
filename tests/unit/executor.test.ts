@@ -228,9 +228,9 @@ describe('execute', () => {
     expect(spawnedPid).toBeGreaterThan(0);
   });
 
-  it('calls onSpawn for missing binary', async () => {
+  it('only signals a launch when a process actually starts', async () => {
     let called = false;
-    let spawnedPid: number | undefined = 999;
+    let spawnedPid: number | undefined;
     await execute(
       {
         cmd: 'nonexistent-binary-xyz',
@@ -244,14 +244,9 @@ describe('execute', () => {
       },
     );
 
-    expect(called).toBe(true);
-    // On POSIX, pid is undefined for missing binaries.
-    // On Windows, cross-spawn routes through cmd.exe so a real PID exists.
-    if (process.platform === 'win32') {
-      expect(spawnedPid).toBeTypeOf('number');
-    } else {
-      expect(spawnedPid).toBeUndefined();
-    }
+    // On Windows cross-spawn may start cmd.exe before detecting ENOENT.
+    if (process.platform !== 'win32') expect(called).toBe(false);
+    if (called) expect(spawnedPid).toBeGreaterThan(0);
   });
 
   it('handles missing binary', async () => {

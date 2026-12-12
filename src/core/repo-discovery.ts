@@ -7,7 +7,7 @@ import type { ProgressEvent } from './dispatcher.js';
 import { execute } from './executor.js';
 import { eligibleToolIds } from './read-only.js';
 import { buildToolReport } from './text-utils.js';
-import { type RetryPolicy, withRetries } from './timing.js';
+import { attemptTimeout, type RetryPolicy, withRetries } from './timing.js';
 
 export interface RepoDiscoveryOptions {
   config: Config;
@@ -70,7 +70,7 @@ Be concise. This output will be passed to another agent as context for a more de
       toolId,
       timeout * 1000,
       options.retry,
-      (remaining) => {
+      async (remaining, retryDeadline) => {
         eligibleToolIds(config, [toolId], policy);
         const invocation = adapter.buildInvocation({
           prompt,
@@ -84,7 +84,9 @@ Be concise. This output will be passed to another agent as context for a more de
           extraFlags: toolConfig.extraFlags,
         });
 
-        return execute(invocation, remaining, (pid) => {
+        const left = attemptTimeout(remaining, retryDeadline);
+        if (left === undefined) return;
+        return execute(invocation, left, (pid) => {
           onProgress?.({ toolId, event: 'started', pid });
         });
       },

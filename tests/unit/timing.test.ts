@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  attemptTimeout,
   parseDelay,
   parseRetries,
   waitForDelay,
@@ -47,7 +48,8 @@ describe('retry timing', () => {
       stdout: 'done',
       durationMs: 300,
     });
-    expect(run.mock.calls).toEqual([[1000], [900], [700]]);
+    const deadline = Date.now() + 700;
+    expect(run.mock.calls).toEqual([[1000], [900, deadline], [700, deadline]]);
   });
 
   const retryHeaders = [
@@ -98,6 +100,14 @@ describe('retry timing', () => {
     const capped = withRetries('test', 5000, policy, run);
     await vi.runAllTimersAsync();
     expect((await capped).attempts).toBe(4);
+  });
+
+  it('counts setup time against retries while preserving first-attempt limits', () => {
+    const deadline = Date.now() + 75;
+    expect(attemptTimeout(300)).toBe(300);
+    expect(attemptTimeout(100, deadline)).toBe(75);
+    vi.advanceTimersByTime(75);
+    expect(attemptTimeout(100, deadline)).toBeUndefined();
   });
 
   it('clears an interrupted wait immediately', async () => {

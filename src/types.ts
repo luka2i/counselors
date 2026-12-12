@@ -216,6 +216,7 @@ export interface SynthesisReport {
 }
 
 export interface RunManifest {
+  promptSha256?: string;
   minimal?: MinimalPlan;
   synthesis?: SynthesisReport;
   branchDiff?: BranchDiff;

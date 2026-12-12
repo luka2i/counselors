@@ -99,7 +99,7 @@ export class AmpAdapter extends BaseAdapter {
     // Amp uses stdin for prompt delivery
     // Append oracle instruction like the existing skill does
     const deepSafetyPrompt =
-      isDeep && !req.minimal
+      isDeep && !req.minimal && !req.council
         ? '\n\nMANDATORY: Do not change any files. You are in read-only mode.'
         : '';
 

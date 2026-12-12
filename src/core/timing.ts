@@ -79,16 +79,29 @@ function retryAfterMs(stderr: string, now: number): number {
   return Number.isFinite(date) ? Math.max(0, date - now) : 0;
 }
 
+// Call immediately before execute. Workspace setup and adapter checks can
+// exhaust a retry's budget. Returning undefined retains the previous result.
+// Ordinary first attempts still have their full tool timeout.
+export function attemptTimeout(remaining: number, retryDeadline?: number) {
+  if (retryDeadline === undefined) return remaining;
+  const left = Math.min(remaining, retryDeadline - Date.now());
+  return left > 0 && !shutdown.signal.aborted ? left : undefined;
+}
+
 export async function withRetries(
   toolId: string,
   timeoutMs: number,
   policy: RetryPolicy | undefined,
-  run: (remainingMs: number) => Promise<ExecResult>,
+  run: (
+    remainingMs: number,
+    retryDeadlineMs?: number,
+  ) => Promise<ExecResult | undefined>,
   deadlineMs = Infinity,
 ): Promise<ExecResult> {
   const start = Date.now();
   const deadline = Math.min(start + timeoutMs, deadlineMs);
   let result = await run(timeoutMs);
+  if (!result) throw new Error('Initial attempt did not start.');
   if (!policy?.retries) return result;
   let attempts = 1;
   while (
@@ -109,8 +122,10 @@ export async function withRetries(
     if (!(await waitForDelay(delay))) break;
     const remaining = deadline - Date.now();
     if (remaining <= 0 || shutdown.signal.aborted) break;
+    const next = await run(remaining, deadline);
+    if (!next) break;
     attempts++;
-    result = await run(remaining);
+    result = next;
   }
   return {
     ...result,

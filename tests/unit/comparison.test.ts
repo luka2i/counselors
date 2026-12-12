@@ -15,6 +15,27 @@ it('bounds the serialized record including JSON escapes and multibyte content', 
   expect(reportRecord('alpha', 'text', 1)).toBeUndefined();
 });
 
+it.each(['gemini', 'amp'])(
+  'sends council prompts to %s within their serialized byte limit',
+  (id) => {
+    const prompt = 'я'.repeat(4096);
+    const inv = getAdapter(id).buildInvocation({
+      synthesis: true,
+      council: true,
+      toolId: id,
+      prompt,
+      cwd: '/tmp',
+      outputDir: '/out',
+      timeout: 5,
+      promptFilePath: '/tmp/prompt.md',
+      readOnlyPolicy: 'bestEffort',
+      extraFlags: id === 'amp' ? ['-m', 'deep'] : [],
+    });
+    expect(inv.stdin).toBe(prompt);
+    expect(Buffer.byteLength(inv.stdin!)).toBe(8192);
+  },
+);
+
 it('disables extra tools where supported during comparison', () => {
   const req: RunRequest = {
     synthesis: true,

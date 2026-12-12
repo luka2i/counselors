@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import stripAnsi from 'strip-ansi';
 import { resolveAdapter } from '../adapters/index.js';
@@ -47,8 +47,9 @@ function probe(binary: string, args: string[]): string {
 export function createMinimalProbe() {
   const cache = new Map<string, string>();
   return (id: string, tool: ToolConfig) => {
-    const binary = findBinary(tool.binary);
-    if (!binary) throw new Error('Executable not found.');
+    const found = findBinary(tool.binary);
+    if (!found) throw new Error('Executable not found.');
+    const binary = resolve(found);
     const read = (args: string[]) => {
       const key = JSON.stringify([binary, args]);
       const cached = cache.get(key);
@@ -85,7 +86,7 @@ export function createMinimalProbe() {
       throw new Error(
         `Missing CLI options: ${missing.join(', ') || 'no help available'}.`,
       );
-    if (adapter.id !== 'codex') return;
+    if (adapter.id !== 'codex') return binary;
     const switches = args.flatMap((arg, i) =>
       arg === '--enable' || arg === '--disable' ? [arg, args[i + 1]] : [],
     );
@@ -97,11 +98,20 @@ export function createMinimalProbe() {
         .find((line) => line.trim().split(/\s+/)[0] === name);
       if (!row || /\bremoved\b/.test(row))
         throw new Error(`Codex does not support feature "${name}".`);
+      // Some versions retain the unified execution backend even when the
+      // shell tool is disabled. Require the tool itself to be off in all cases.
       if (
-        (switches[i] === '--enable' && !/\btrue\s*$/.test(row)) ||
-        (name === 'plugins' && !/\bfalse\s*$/.test(row))
+        name === 'unified_exec' &&
+        switches[i] === '--disable' &&
+        switches.some(
+          (s, j) => s === '--disable' && switches[j + 1] === 'shell_tool',
+        )
       )
+        continue;
+      const expected = switches[i] === '--enable' ? 'true' : 'false';
+      if (row.trim().split(/\s+/).at(-1) !== expected)
         throw new Error(`Codex did not apply the required "${name}" setting.`);
     }
+    return binary;
   };
 }

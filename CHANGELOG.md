@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Preserve more of the original question in ballots and chair handoffs when answers leave space within the byte limit.
 - Restrict Grok tools during isolated requests without passing unsupported tool IDs.
 - Keep the Antigravity sandbox and command restrictions without requesting a plan-specific permission rule.
+- Keep new reports with the exact question used. Verify saved question checksums and reject ambiguous legacy inputs before voting.
+- Prevent clipped questions or answers from bypassing the chair, even when the excerpt ends in whitespace. Keep Gemini CLI and Amp council inputs within the serialized byte budget.
+- Count only started prompt processes and skip Amp usage queries during council sessions.
+- Dispatch the executable checked by minimal mode, verify Codex feature states and accept the same native model IDs as `tools add-local`.
+- Preserve complete UTF-8 characters in loop excerpts and recheck retry deadlines after setup.
 
 ## 0.8.0
 

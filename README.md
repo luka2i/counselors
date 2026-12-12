@@ -219,7 +219,7 @@ Preview a request that includes a file. Inspect the generated `prompt.md` for se
 counselors mkdir "Which comparison is wrong?" --context review.md --json
 ```
 
-Since v0.6.1, `-f` with `--context` writes the combined prompt into a fresh run directory. File and stdin tools receive the same context. With v0.6.0, put the context in the file yourself and use `-f` alone. Using `-f` alone inside an existing output subdirectory can overwrite previous reports.
+Since v0.6.1, `-f` with `--context` writes the combined prompt into a fresh run directory. File and stdin tools receive the same context. With v0.6.0, put the context in the file yourself and use `-f` alone. In the v0.9.0 preview, `-f` reuses only a fresh output directory containing `prompt.md` and optionally the run marker. A different filename or existing reports trigger a fresh directory. Earlier versions could overwrite reports in this case.
 
 ### Review committed changes
 
@@ -248,7 +248,7 @@ node dist/cli.js loop -g review --minimal --rounds 2 --dry-run "Suggest a book t
 node dist/cli.js council -g review --minimal --chair host "Suggest a book title."
 ```
 
-Use `doctor --minimal` to check installed CLIs, optionally scoped to a group. Both minimal modes also check the required CLI options against `--help` and check Codex feature switches with `features list` before starting a run, even for a dry run. A failed check or missing option stops the entire plan before any model receives a prompt. Partial support produces a warning with `--minimal` and stops `--minimal-strict`. Local capability checks do not count against `--max-calls`.
+Use `doctor --minimal` to check installed CLIs, optionally scoped to a group. Both minimal modes also check the required CLI options against `--help` and check Codex feature switches with `features list` before starting a run, even for a dry run. A failed check or missing option stops the entire plan before any model receives a prompt. Partial support produces a warning with `--minimal` and stops `--minimal-strict`. The run uses the executable path that passed these checks, including retries and final reviewers. This leaves your saved profile unchanged.
 
 Remove `--dry-run` to launch `run` or `loop`. For `council`, check the printed plan before adding `--max-calls`. The flags apply to answers, retries, votes and final reviews. When using `--from`, only new calls are affected. Check `minimal.partial` in `run.json` or `plan.minimal.partial` in `council.json`.
 
@@ -262,6 +262,8 @@ Remove `--dry-run` to launch `run` or `loop`. For `council`, check the printed p
 | Gemini CLI, Amp and OpenCode | Restricts extensions, tools or external skills where supported. Workspace trust and global settings can affect discovery. Amp usage probes are skipped. | No |
 
 Bring the necessary text with `-f`, stdin or explicit context. `--context` and `--diff` still send the selected code and changes. Loops with `--minimal` pass bounded excerpts of previous responses inline and reject `--preset` and `--discovery-tool`. Both modes require read-only dispatch and reject custom commands, legacy Cursor and incompatible profile flags such as plugin paths and session resumes.
+
+Codex must report host skill discovery skipped, skill descriptions omitted, and plugins, apps, shell access through `shell_tool` and automatic skill MCP installation disabled. The `unified_exec` backend may remain enabled when `shell_tool` is disabled.
 
 These checks verify advertised options and selected feature settings. They cannot inspect the provider’s final prompt, guarantee plugin isolation or enforce a token limit. Built-in features, managed policy and provider instructions can still apply. Use current CLIs and trusted wrappers. Counselors never falls back to a regular launch. Normal output files are saved even after the temporary directories are removed.
 
@@ -336,9 +338,11 @@ node dist/cli.js council --group review -f review.md --judge studio-demo
 node dist/cli.js council --group review -f review.md --synthesize codex-gpt-6.2-sol
 ```
 
-**Review the recipients before approving.** Each judge gets the question and excerpts of the answers it scores. Hosted recipients can receive local answers and private code. Adding `--max-calls 9` to the third example authorizes up to nine CLI invocations. An insufficient budget stops the whole plan before any invocation. `--dry-run` always wins. The limit covers launches by Counselors. Provider-side tools, reasoning, internal retries and token usage vary by CLI.
+**Review the recipients before approving.** Each judge gets the question and excerpts of the answers it scores. Hosted recipients can receive local answers and private code. Adding `--max-calls 9` to the third example authorizes up to nine prompt-bearing CLI launches. An insufficient budget stops the plan before sending any prompts. `--dry-run` always wins. `launchedCalls` counts processes that start, including ones that later fail. Local version, help and feature checks are excluded. Council skips separate Amp usage queries. Provider-side tools, reasoning, internal retries and token usage vary by CLI.
 
-To avoid repeating a completed review, give `--from` the directory containing `run.json`, `prompt.md` and the successful `<profile>.md` files. Select the same authors explicitly. For example, set `RUN_DIR` to a single-round output directory and use a verified [local profile](#local-models) for a single combined review. This preview makes zero calls. Append `--max-calls 1` to launch it.
+To avoid repeating a completed review, give `--from` the directory containing `run.json`, `prompt.md` and the successful `<profile>.md` files. Select the same authors explicitly. New single-round runs record `promptSha256` in `run.json`. A changed question or an ambiguous legacy file prompt stops reuse before voting. The checksum detects accidental changes. Use only trusted run directories.
+
+For example, set `RUN_DIR` to a single-round output directory and use a verified [local profile](#local-models) for a single combined review. This preview makes zero calls. Append `--max-calls 1` to launch it.
 
 ```bash
 node dist/cli.js council --group review --from "$RUN_DIR" --judge studio-demo --json

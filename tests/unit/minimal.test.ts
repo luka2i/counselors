@@ -66,6 +66,22 @@ describe('minimal profile checks', () => {
     },
   );
   it.each(['ollama', 'lmstudio'])(
+    'accepts catalog IDs consistently for native %s',
+    (provider) => {
+      for (const id of ['acme/test+q4', 'acme/test@q4']) {
+        const native = profile('custom', localFlags(provider, id), {
+          binary: provider === 'ollama' ? 'ollama' : 'lms',
+          custom: true,
+          stdin: true,
+          inlinePriorOutputs: true,
+        });
+        expect(planMinimal(native, ['member'], strict)).toEqual(plan);
+        native.tools.member.extraFlags?.push('--extra');
+        expect(() => planMinimal(native, ['member'], strict)).toThrow(/custom/);
+      }
+    },
+  );
+  it.each(['ollama', 'lmstudio'])(
     'accepts native and Codex %s profiles from add-local',
     (provider) => {
       const binary = provider === 'ollama' ? 'ollama' : 'lms';

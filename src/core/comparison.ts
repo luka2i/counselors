@@ -33,8 +33,11 @@ export function reportRecord(
   budget: number,
   clipped = false,
 ) {
-  const body = text.trim();
-  if (!body || budget <= 0) return;
+  const full = text.trim();
+  if (!full || budget <= 0) return;
+  // Bound the UTF-8 conversion, never the original text used for consensus.
+  // Even if the cut falls in whitespace, the missing suffix is evidence.
+  const body = full.slice(0, budget);
   let high = Math.min(Buffer.byteLength(body), budget);
   let low = 1;
   let best: { json: string; truncated: boolean } | undefined;
@@ -44,7 +47,7 @@ export function reportRecord(
   while (low <= high) {
     const excerpt = truncateUtf8(body, limit);
 
-    const truncated = clipped || excerpt !== body;
+    const truncated = clipped || excerpt !== full;
     const json = JSON.stringify({ source, truncated, excerpt }).replaceAll(
       '@',
       '\\u0040',

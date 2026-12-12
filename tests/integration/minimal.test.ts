@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -83,6 +84,7 @@ if(args.includes('features')){
   for(let i=0;i<args.length;i++)if(['--enable','--disable'].includes(args[i]))console.log(args[i+1],'stable',args[i]==='--enable');
   process.exit(0);
 }
+fs.appendFileSync(${JSON.stringify(`${log}.starts`)}, 'start\\n');
 const name = args[args.indexOf('--model')+1];
 const text = fs.readFileSync('prompt.md','utf8');
 const stdin = ['gamma','delta'].includes(name) ? undefined : fs.readFileSync(0,'utf8');
@@ -91,7 +93,8 @@ const settings = config && JSON.parse(fs.readFileSync(config,'utf8'));
 const compat = process.env.GROK_CLAUDE_SKILLS_ENABLED;
 const permission = process.env.OPENCODE_PERMISSION;
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({name,args,text,stdin,cwd:process.cwd(),compat,settings,permission})+'\\n');
-if(text === 'fail') process.exit(1);
+if(text === 'fail'){console.error('original failure');process.exit(1)}
+if(text === 'unicode'){console.log('a'+'я'.repeat(500));process.exit(0)}
 if(text === 'retry' && fs.readFileSync(${JSON.stringify(log)},'utf8').trim().split('\\n').length===1){
   fs.writeFileSync('session','unused');
   console.error('temporary HTTP 503');
@@ -218,7 +221,13 @@ if(text.startsWith('Judge each')){
       'const name = args[',
       "if(args.includes('--version')){console.log('1.0.0');process.exit(0)}\nconst name = args[",
     );
-    writeFileSync(fixture, source.replace("args[i]==='--enable'", 'true'));
+    writeFileSync(
+      fixture,
+      source.replace(
+        "args[i]==='--enable'",
+        "args[i]==='--enable' || args[i+1]==='plugins'",
+      ),
+    );
     const r = spawnSync(process.execPath, [cli, 'doctor', '--minimal'], {
       cwd,
       env: { ...process.env, XDG_CONFIG_HOME: cwd },
@@ -230,6 +239,74 @@ if(text.startsWith('Judge each')){
       'did not apply the required "plugins" setting',
     );
     expect(existsSync(log)).toBe(false);
+  });
+  it.each(['shell_tool', 'apps', 'skill_mcp_dependency_install'])(
+    'stops before a strict launch when Codex ignores disabling %s',
+    (name) => {
+      const binary = join(cwd, 'fixture');
+      const code = readFileSync(binary, 'utf8').replace(
+        "args[i]==='--enable'",
+        `args[i]==='--enable'||args[i+1]==='${name}'`,
+      );
+      writeFileSync(binary, code);
+      const r = command('run', '-t', 'alpha,beta', '--minimal-strict', 'test');
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(
+        `did not apply the required "${name}" setting`,
+      );
+      expect(existsSync(`${log}.starts`)).toBe(false);
+    },
+  );
+  it('uses the exact executable found outside PATH without changing the profile', () => {
+    const dir = join(cwd, '.local', 'bin');
+    mkdirSync(dir, { recursive: true });
+    const name = 'test-counselors-off-path';
+    const binary = join(dir, name);
+    renameSync(join(cwd, 'fixture'), binary);
+    const code = readFileSync(binary, 'utf8').replace(
+      "args[i]==='--enable'",
+      "args[i]==='--enable'||args[i+1]==='unified_exec'",
+    );
+    writeFileSync(binary, code);
+    const file = join(cwd, 'counselors', 'config.json');
+    const cfg = JSON.parse(readFileSync(file, 'utf8'));
+    cfg.tools.beta.binary = name;
+    writeFileSync(file, JSON.stringify(cfg));
+    const r = spawnSync(
+      process.execPath,
+      [
+        cli,
+        'loop',
+        '-t',
+        'beta',
+        '--minimal-strict',
+        '--rounds',
+        '2',
+        '--json',
+        'test',
+      ],
+      {
+        cwd,
+        env: { ...process.env, HOME: cwd, XDG_CONFIG_HOME: cwd },
+        encoding: 'utf8',
+        timeout: 15000,
+      },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    for (const round of JSON.parse(r.stdout).rounds)
+      expect(round.tools[0].status).toBe('success');
+    expect(calls()).toHaveLength(2);
+    expect(JSON.parse(readFileSync(file, 'utf8')).tools.beta.binary).toBe(name);
+  });
+  it('clips minimal loop history on UTF-8 boundaries', () => {
+    const file = join(cwd, 'counselors', 'config.json');
+    const cfg = JSON.parse(readFileSync(file, 'utf8'));
+    cfg.defaults.maxContextKb = 2;
+    writeFileSync(file, JSON.stringify(cfg));
+    run('loop', '-t', 'alpha', '--minimal', '--rounds', '2', 'unicode');
+    const second = calls()[1].text;
+    expect(second.endsWith(`a${'я'.repeat(127)}`)).toBe(true);
+    expect(second).not.toContain('\uFFFD');
   });
   it('keeps one invocation per author, isolates each CLI and records partial support', () => {
     const result = run('run', '-g', 'top', '--minimal', 'Question');
@@ -378,7 +455,12 @@ if(text.startsWith('Judge each')){
     expect(rows.every((r) => r.args.includes('--safe-mode'))).toBe(true);
   });
   it('removes the workspace after provider failure without falling back', () => {
-    command('run', '-t', 'alpha', '--minimal', 'fail');
+    const r = command('run', '-t', 'alpha', '--minimal', 'fail');
+    expect(JSON.parse(r.stdout).tools[0]).toMatchObject({
+      status: 'error',
+      error: expect.stringContaining('original failure'),
+    });
+    expect(readFileSync(`${log}.starts`, 'utf8')).toBe('start\n');
     expect(calls()).toHaveLength(1);
   });
 });

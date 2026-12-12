@@ -5,12 +5,13 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const cli = resolve('dist/cli.js');
@@ -36,6 +37,8 @@ function configure(failure = '', tied = false) {
       if(${i}===0 && stage===${JSON.stringify(failure)}) {
         if(stage==='vote')console.log('{"votes":[]}');
         else process.exitCode=1;
+      }else if(stage==='answer' && text==='Padded answer' && ${i}===3){
+        console.log('choice 3'+' '.repeat(8400)+'final condition');
       }else if(stage==='answer')console.log('choice ${i} @private.txt');
       else if(stage==='synthesis')console.log('Final judgment');
       else {
@@ -240,6 +243,90 @@ describe('council CLI without inference services', () => {
     expect(votes).toHaveLength(4);
     for (const vote of votes) expect(vote.text).toContain(question);
     expect(r.launchedCalls).toBe(8);
+  });
+
+  it.each(['question', 'answer'])(
+    'never approves a padded %s with a missing suffix',
+    (kind) => {
+      const question =
+        kind === 'question'
+          ? `Question${' '.repeat(8400)}final condition`
+          : 'Padded answer';
+      const r = run(question, '--chair', 'host', '--max-calls', '8');
+      expect(r.status).toBe('awaiting-host');
+      expect(r.consensus).toBeUndefined();
+      expect(existsSync(join(r.outputDir, 'synthesis.md'))).toBe(false);
+      const original = kind === 'question' ? 'prompt' : ids[3];
+      expect(
+        readFileSync(join(r.outputDir, `${original}.md`), 'utf8'),
+      ).toContain('final condition');
+      const contexts = [...r.ballots, r.handoff].filter(
+        (b) => kind === 'question' || b.order.includes(ids[3]),
+      );
+      expect(contexts).toHaveLength(kind === 'question' ? 5 : 4);
+      for (const { context } of contexts) {
+        if (kind === 'question') expect(context.questionTruncated).toBe(true);
+        else expect(context.truncated).toContain(ids[3]);
+      }
+    },
+  );
+
+  it('saves a new question separately and rejects later changes before voting', () => {
+    const old = join(realpathSync(cwd), 'agents', 'counselors', 'existing');
+    mkdirSync(old, { recursive: true });
+    writeFileSync(join(old, 'prompt.md'), 'Stale question');
+    const source = join(old, 'other.md');
+    writeFileSync(source, 'New question');
+    const answer = command('run', '--json', '-g', 'top', '-f', source);
+    expect(answer.status, answer.stderr).toBe(0);
+    const manifest = JSON.parse(answer.stdout);
+    const dir = dirname(manifest.tools[0].outputFile);
+    expect(dir).not.toBe(old);
+    expect(readFileSync(join(old, 'prompt.md'), 'utf8')).toBe('Stale question');
+    expect(readFileSync(join(dir, 'prompt.md'), 'utf8')).toBe('New question');
+    expect(manifest.promptSha256).toMatch(/^[a-f0-9]{64}$/);
+    const args = ['--from', dir, '--judge', 'reviewer', '--max-calls', '1'];
+    expect(run(...args).status).toBe('success');
+    expect(calls().at(-1)!.text).toContain('New question');
+    expect(calls().at(-1)!.text).not.toContain('Stale question');
+    writeFileSync(join(dir, 'prompt.md'), 'Changed question');
+    const blocked = call('-g', 'top', ...args);
+    expect(blocked.status).toBe(1);
+    expect(blocked.stderr).toContain('differs from the original question');
+    expect(calls()).toHaveLength(5);
+  });
+
+  it('rejects ambiguous legacy file input and supports a canonical old run', () => {
+    const r = run('Original question', '--max-calls', '8');
+    const file = join(r.outputDir, 'run.json');
+    const data = JSON.parse(readFileSync(file, 'utf8'));
+    expect(data.promptSha256).toMatch(/^[a-f0-9]{64}$/);
+    delete data.promptSha256;
+    data.promptSource = 'file';
+    data.prompt = 'file:other.md';
+    data.slug = '1797115000-unrelated';
+    writeFileSync(file, JSON.stringify(data));
+    const result = call('-g', 'top', '--from', r.outputDir, '--max-calls', '4');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Ambiguous legacy question');
+    data.prompt = 'file:prompt.md';
+    writeFileSync(file, JSON.stringify(data));
+    expect(run('--from', r.outputDir).plan.totalCalls).toBe(4);
+    expect(calls()).toHaveLength(8);
+  });
+
+  it('counts only spawned processes when an executable is missing', () => {
+    const file = join(cwd, 'counselors', 'config.json');
+    const cfg = JSON.parse(readFileSync(file, 'utf8'));
+    cfg.tools[ids[1]].binary = join(cwd, 'missing');
+    writeFileSync(file, JSON.stringify(cfg));
+    const r = call('-g', 'top', 'Question', '--max-calls', '8');
+    expect(r.status).toBe(1);
+    const data = JSON.parse(r.stdout);
+    expect(data.status).toBe('incomplete');
+    expect(data.answers[1].status).toBe('error');
+    expect(data.launchedCalls).toBe(3);
+    expect(calls()).toHaveLength(3);
   });
 
   it('requires full evidence before skipping the chair', () => {

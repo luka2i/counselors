@@ -17,7 +17,12 @@ import {
 import { safeWriteFile } from './fs-utils.js';
 import { eligibleToolIds } from './read-only.js';
 import { withReviewWorkspace } from './review-workspace.js';
-import { type RetryPolicy, shutdown, withRetries } from './timing.js';
+import {
+  attemptTimeout,
+  type RetryPolicy,
+  shutdown,
+  withRetries,
+} from './timing.js';
 
 export interface ProgressEvent {
   toolId: string;
@@ -89,8 +94,11 @@ export async function dispatch(
         extraFlags: toolConfig.extraFlags,
       };
 
-      // Skip separate 'amp usage' processes in minimal mode. They would run with normal settings.
-      const isAmp = !options.minimal && (toolConfig.adapter ?? id) === 'amp';
+      // Usage probes run in the project with ordinary settings.
+      const isAmp =
+        !options.minimal &&
+        !options.council &&
+        (toolConfig.adapter ?? id) === 'amp';
       const comparisonDeadline = options.synthesis
         ? Math.min(options.deadlineMs ?? Infinity, Date.now() + toolTimeoutMs)
         : Infinity;
@@ -103,7 +111,7 @@ export async function dispatch(
           id,
           toolTimeoutMs,
           options.retry,
-          (remaining) => {
+          (remaining, retryDeadline) => {
             // Check permissions after queueing and again after every backoff.
             if (readOnlyPolicy === 'enforced') {
               eligibleToolIds(config, [id], readOnlyPolicy);
@@ -111,11 +119,10 @@ export async function dispatch(
             const invoke = async (request: RunRequest) => {
               const invocation = adapter.buildInvocation(request);
               debug(`Dispatching ${id}`);
-              // Ordinary rounds may finish past --duration. The optional final
-              // comparison must fit into the remaining loop budget.
-              const timeout = options.synthesis
-                ? Math.min(remaining, comparisonDeadline - Date.now())
-                : remaining;
+              const left = attemptTimeout(remaining, retryDeadline);
+              if (left === undefined) return;
+              // Only the final comparison must finish inside --duration.
+              const timeout = Math.min(left, comparisonDeadline - Date.now());
               if (
                 options.synthesis &&
                 (timeout <= 0 || shutdown.signal.aborted)

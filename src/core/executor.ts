@@ -221,7 +221,7 @@ export function execute(
     // Track active children for SIGINT cleanup immediately after spawn
     activeChildren.add(child);
 
-    onSpawn?.(child.pid);
+    child.once('spawn', () => onSpawn?.(child.pid));
 
     const stdoutStream = child.stdout;
     const stderrStream = child.stderr;

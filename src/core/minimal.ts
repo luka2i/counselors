@@ -5,6 +5,7 @@ import type { Config, MinimalPlan, ToolConfig } from '../types.js';
 import { warn } from '../ui/logger.js';
 import { createMinimalProbe } from './cli-compatibility.js';
 import { localFlags } from './model-catalog.js';
+import { modelId } from './model-sources.js';
 
 export interface MinimalOptions {
   minimal?: boolean;
@@ -47,7 +48,7 @@ function nativeChat(tool: ToolConfig) {
     .replace(/\.(cmd|exe|bat|com)$/i, '')
     .toLowerCase();
   const flags = tool.extraFlags ?? [];
-  if (!flags[1] || !/^[\w][\w.:/-]*$/.test(flags[1])) return false;
+  if (!modelId.safeParse(flags[1]).success) return false;
   if (binary !== 'ollama' && binary !== 'lms') return false;
   const expected = localFlags(
     binary === 'ollama' ? 'ollama' : 'lmstudio',
@@ -147,12 +148,16 @@ export function prepareMinimal(
   opts: MinimalOptions,
 ) {
   const plan = planMinimal(config, ids, opts);
-  if (!plan) return;
+  if (!plan) return { config, minimal: undefined };
+  // Pin verified paths for this command only. Do not persist or expose them
+  // in the minimal-mode manifest.
+  const tools = { ...config.tools };
   const check = createMinimalProbe();
   for (const id of new Set(ids)) {
     if (id === undefined) continue;
     try {
-      check(id, config.tools[id]);
+      const binary = check(id, tools[id]);
+      tools[id] = { ...tools[id], binary };
     } catch (e) {
       const detail = e instanceof Error ? e.message : 'CLI probe failed.';
       throw new Error(
@@ -164,5 +169,5 @@ export function prepareMinimal(
     warn(
       `Partial support for --minimal on ${id}: ${minimalLimitation(id, config.tools[id])}`,
     );
-  return plan;
+  return { config: { ...config, tools }, minimal: plan };
 }
