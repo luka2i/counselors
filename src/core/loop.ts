@@ -6,8 +6,12 @@ import { dispatch } from './dispatcher.js';
 import { clearSigintExit } from './executor.js';
 import { safeWriteFile } from './fs-utils.js';
 import { synthesize } from './synthesis.js';
+import { type RetryPolicy, waitForDelay } from './timing.js';
 
 export interface LoopOptions {
+  retry?: RetryPolicy;
+  roundDelayMs?: number;
+  onRoundDelay?: (delayMs: number, round: number) => void;
   config: Config;
   toolIds: string[];
   promptContent: string;
@@ -62,6 +66,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     Math.max(0, Math.min(config.defaults.maxContextKb, 1024)) * 1024;
   const priorText: string[] = [];
   const startTime = Date.now();
+  const deadline = durationMs == null ? Infinity : startTime + durationMs;
   const completedRounds: RoundManifest[] = [];
   let outcome: LoopResult['outcome'] = 'completed';
   let aborted = false;
@@ -79,13 +84,23 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     for (let round = 1; round <= maxRounds; round++) {
       // Check stop conditions before starting a new round
       if (aborted) break;
-      if (
-        durationMs != null &&
-        round > 1 &&
-        Date.now() - startTime >= durationMs
-      ) {
-        outcome = 'aborted';
-        break;
+      if (round > 1) {
+        const delay = options.roundDelayMs ?? 0;
+        if (Date.now() + delay >= deadline) {
+          outcome = 'aborted';
+          break;
+        }
+        if (delay > 0) {
+          options.onRoundDelay?.(delay, round);
+          if (
+            !(await waitForDelay(delay)) ||
+            aborted ||
+            Date.now() >= deadline
+          ) {
+            outcome = 'aborted';
+            break;
+          }
+        }
       }
 
       onRoundStart?.(round);
@@ -121,6 +136,8 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
         ? `${promptContent}\n\nPrior round responses (review and refine):\n${priorText.join('\n')}`
         : promptContent;
       const reports = await dispatch({
+        retry: options.retry,
+        deadlineMs: deadline,
         config,
         toolIds,
         promptFilePath: roundPromptFile,

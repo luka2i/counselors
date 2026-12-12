@@ -17,6 +17,7 @@ export function buildToolReport(
         : 'error',
     exitCode: result.exitCode,
     durationMs: result.durationMs,
+    ...(result.attempts ? { attempts: result.attempts } : {}),
     wordCount: countWords(result.stdout),
     outputFile: '',
     stderrFile: '',

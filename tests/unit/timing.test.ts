@@ -1,0 +1,104 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  parseDelay,
+  parseRetries,
+  waitForDelay,
+  withRetries,
+} from '../../src/core/timing.js';
+import type { ExecResult } from '../../src/types.js';
+
+const failed: ExecResult = {
+  exitCode: 1,
+  stderr: 'HTTP 429',
+  stdout: '',
+  durationMs: 1,
+  timedOut: false,
+};
+const ok = { ...failed, exitCode: 0, stderr: '', stdout: 'done' };
+const policy = { retries: 3, delayMs: 100 };
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe('retry timing', () => {
+  it('keeps retries opt-in and validates bounds and units', () => {
+    expect(parseRetries({})).toEqual({ retries: 0, delayMs: 2000 });
+    expect(parseRetries({ retries: '2', retryDelay: '0.2s' })).toEqual({
+      retries: 2,
+      delayMs: 200,
+    });
+    expect(parseDelay('30s', '--round-delay', 86400000)).toBe(30000);
+    for (const retries of ['1x', '-1', '4', '1.5'])
+      expect(() => parseRetries({ retries })).toThrow();
+    for (const retryDelay of ['5', '0s', '-1s', '1h', '1d', 'NaN'])
+      expect(() => parseRetries({ retries: '1', retryDelay })).toThrow();
+    expect(() => parseRetries({ retryDelay: '2s' })).toThrow();
+  });
+
+  it('doubles delays and keeps attempts inside the original timeout', async () => {
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce(failed)
+      .mockResolvedValueOnce({ ...failed, stderr: 'HTTP 503' })
+      .mockResolvedValue(ok);
+    const done = withRetries('test', 1000, policy, run);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(await done).toMatchObject({
+      attempts: 3,
+      stdout: 'done',
+      durationMs: 300,
+    });
+    expect(run.mock.calls).toEqual([[1000], [900], [700]]);
+  });
+
+  it.each([
+    'Retry-After: 2',
+    'Retry-After: Thu, 01 Jan 1970 00:00:02 GMT',
+  ])('respects %s', async (header) => {
+    vi.setSystemTime(0);
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({ ...failed, stderr: `429\n${header}` })
+      .mockResolvedValue(ok);
+    const done = withRetries('test', 5000, policy, run);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await done).attempts).toBe(2);
+  });
+
+  it.each([
+    { ...failed, stderr: '429\nRetry-After: 61' },
+    { ...failed, stderr: '429\nRetry-After: 15' },
+    { ...failed, stderr: '429 insufficient_quota' },
+    { ...failed, stderr: 'permission denied (HTTP 503)' },
+    { ...failed, stderr: '401 unauthorized' },
+    { ...failed, timedOut: true },
+    { ...failed, exitCode: 0 },
+    { ...failed, stdout: 'partial answer' },
+    { ...failed, stderr: 'unknown error' },
+  ])('does not retry a permanent, ambiguous, or over-budget failure %#', async (result) => {
+    const run = vi.fn().mockResolvedValue(result);
+    const done = withRetries('test', 10_000, policy, run);
+    await vi.runAllTimersAsync();
+    expect((await done).attempts).toBe(1);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('limits retries and respects the remaining loop budget', async () => {
+    const run = vi.fn().mockResolvedValue(failed);
+    const done = withRetries('test', 5000, policy, run, Date.now() + 300);
+    await vi.runAllTimersAsync();
+    expect((await done).attempts).toBe(2);
+    const capped = withRetries('test', 5000, policy, run);
+    await vi.runAllTimersAsync();
+    expect((await capped).attempts).toBe(4);
+  });
+
+  it('clears an interrupted wait immediately', async () => {
+    const control = new AbortController();
+    const waiting = waitForDelay(60000, control.signal);
+    control.abort();
+    expect(await waiting).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

@@ -65,6 +65,7 @@ export interface Invocation {
 }
 
 export interface ExecResult {
+  attempts?: number;
   exitCode: number;
   stdout: string;
   stderr: string;
@@ -83,6 +84,7 @@ export interface CostInfo {
 }
 
 export interface ToolReport {
+  attempts?: number;
   toolId: string;
   status: 'success' | 'error' | 'timeout' | 'skipped';
   exitCode: number;

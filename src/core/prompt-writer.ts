@@ -7,10 +7,12 @@ import type { ProgressEvent } from './dispatcher.js';
 import { execute } from './executor.js';
 import { eligibleToolIds } from './read-only.js';
 import { buildToolReport } from './text-utils.js';
+import { type RetryPolicy, withRetries } from './timing.js';
 
 export interface PromptWriterOptions {
   config: Config;
   readOnlyPolicy?: ReadOnlyLevel;
+  retry?: RetryPolicy;
   toolId: string;
   cwd: string;
   userInput: string;
@@ -48,7 +50,6 @@ export async function writePrompt(
 
   // Recheck dynamic permissions before each phase, even after discovery.
   const policy = options.readOnlyPolicy ?? config.defaults.readOnly;
-  eligibleToolIds(config, [toolId], policy);
   const adapter = resolveAdapter(toolId, toolConfig);
 
   const prompt = `You are a prompt-writing agent. Your job is to write a detailed prompt that other AI coding agents will follow to analyze a software project.
@@ -79,21 +80,29 @@ Output ONLY the prompt text. Do not include any meta-commentary, markdown fences
   try {
     writeFileSync(promptFile, prompt, 'utf-8');
 
-    const invocation = adapter.buildInvocation({
-      prompt,
-      promptFilePath: promptFile,
+    result = await withRetries(
       toolId,
-      outputDir: tmpDir,
-      readOnlyPolicy: policy === 'enforced' ? 'enforced' : 'bestEffort',
-      timeout,
-      cwd,
-      binary: toolConfig.binary,
-      extraFlags: toolConfig.extraFlags,
-    });
+      timeout * 1000,
+      options.retry,
+      (remaining) => {
+        eligibleToolIds(config, [toolId], policy);
+        const invocation = adapter.buildInvocation({
+          prompt,
+          promptFilePath: promptFile,
+          toolId,
+          outputDir: tmpDir,
+          readOnlyPolicy: policy === 'enforced' ? 'enforced' : 'bestEffort',
+          timeout,
+          cwd,
+          binary: toolConfig.binary,
+          extraFlags: toolConfig.extraFlags,
+        });
 
-    result = await execute(invocation, timeout * 1000, (pid) => {
-      onProgress?.({ toolId, event: 'started', pid });
-    });
+        return execute(invocation, remaining, (pid) => {
+          onProgress?.({ toolId, event: 'started', pid });
+        });
+      },
+    );
   } finally {
     try {
       rmSync(tmpDir, { recursive: true, force: true });

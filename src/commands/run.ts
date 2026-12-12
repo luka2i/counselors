@@ -5,6 +5,7 @@ import { safeWriteFile } from '../core/fs-utils.js';
 import { generateSlug } from '../core/prompt-builder.js';
 import { eligibleToolIds } from '../core/read-only.js';
 import { synthesize } from '../core/synthesis.js';
+import { parseRetries } from '../core/timing.js';
 import type { RunManifest, ToolReport } from '../types.js';
 import { info } from '../ui/logger.js';
 import { formatDryRun } from '../ui/output.js';
@@ -32,6 +33,14 @@ export function registerRunCommand(program: Command): void {
       '--context <paths>',
       'Gather context from paths (comma-separated, or "." for git diff)',
     )
+    .option(
+      '--retries <count>',
+      'Retry transient failures up to 3 times per tool (default: 0)',
+    )
+    .option(
+      '--retry-delay <duration>',
+      'Initial retry delay, e.g. 2s (doubles up to 60s)',
+    )
     .option('--read-only <level>', 'Read-only policy: strict, best-effort, off')
     .option('--dry-run', 'Show what would be dispatched without running')
     .option('--json', 'Output manifest as JSON')
@@ -45,6 +54,8 @@ export function registerRunCommand(program: Command): void {
           group?: string;
           context?: string;
           readOnly?: string;
+          retries?: string;
+          retryDelay?: string;
           dryRun?: boolean;
           json?: boolean;
           outputDir?: string;
@@ -52,6 +63,7 @@ export function registerRunCommand(program: Command): void {
       ) => {
         const cwd = process.cwd();
 
+        const retry = parseRetries(opts);
         // Resolve tools
         const resolved = await resolveTools(opts, cwd);
         if (!resolved) return;
@@ -86,6 +98,10 @@ export function registerRunCommand(program: Command): void {
             cwd,
           );
           info(formatDryRun(invocations));
+          if (retry.retries)
+            info(
+              `  Retries: ${retry.retries}, initial delay: ${retry.delayMs}ms`,
+            );
           return;
         }
 
@@ -107,6 +123,7 @@ export function registerRunCommand(program: Command): void {
         let reports: ToolReport[];
         try {
           reports = await dispatch({
+            retry,
             config,
             toolIds,
             promptFilePath,
