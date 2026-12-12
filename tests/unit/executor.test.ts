@@ -600,47 +600,34 @@ setInterval(() => {}, 1000);
     }
   });
 
-  it('does not leave grandchildren running after normal child exit', async () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32').each(['ignore', 'inherit'])(
+    'stops grandchildren with %s stdio when their parent exits',
+    async (stdio) => {
+      const dir = mkdtempSync(join(tmpdir(), 'counselors-orphan-'));
+      const grandchild = `
+        setTimeout(() => require('node:fs').writeFileSync('marker', 'orphan'), 600);
+      `;
+      const parent = `
+        const { spawn } = require('node:child_process');
+        spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], {
+          stdio: ${JSON.stringify(stdio)},
+        }).unref();
+        console.log('finished');
+      `;
 
-    const markerPath = join(
-      tmpdir(),
-      `counselors-normal-orphan-${process.pid}-${Date.now()}.txt`,
-    );
-
-    const grandchildScript = `
-const fs = require('node:fs');
-setTimeout(() => {
-  fs.writeFileSync(${JSON.stringify(markerPath)}, 'orphan');
-  process.exit(0);
-}, 1200);
-setInterval(() => {}, 1000);
-`;
-
-    const parentScript = `
-const { spawn } = require('node:child_process');
-spawn(process.execPath, ['-e', ${JSON.stringify(grandchildScript)}], {
-  stdio: 'ignore',
-});
-process.exit(0);
-`;
-
-    try {
-      const result = await execute(
-        {
-          cmd: 'node',
-          args: ['-e', parentScript],
-          cwd: process.cwd(),
-        },
-        5_000,
-      );
-
-      expect(result.exitCode).toBe(0);
-
-      await new Promise((resolve) => setTimeout(resolve, 1_800));
-      expect(existsSync(markerPath)).toBe(false);
-    } finally {
-      rmSync(markerPath, { force: true });
-    }
-  });
+      try {
+        const result = await execute(
+          { cmd: process.execPath, args: ['-e', parent], cwd: dir },
+          3_000,
+        );
+        expect(result.exitCode).toBe(0);
+        expect(result.timedOut).toBe(false);
+        expect(result.stdout.trim()).toBe('finished');
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        expect(existsSync(join(dir, 'marker'))).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
