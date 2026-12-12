@@ -1,6 +1,6 @@
 {
   "name": "@luka2i/counselors",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Parallel CLI reviews with Grok, Antigravity and local models",
   "type": "module",
   "bin": {
