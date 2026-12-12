@@ -10,13 +10,13 @@
 
 ## Why this fork?
 
-[luka2i](https://github.com/luka2i) maintains this fork of [Aaron Francis’s Counselors](https://github.com/aarondfrancis/counselors) independently. [Version 0.6.0](https://github.com/luka2i/counselors/releases/tag/v0.6.0) adds native Grok CLI support, integrates the [Antigravity adapter by Till Pieper and Kiruna Labs](https://github.com/aarondfrancis/counselors/pull/44), and lets you mix Ollama and LM Studio models with hosted agents.
+[luka2i](https://github.com/luka2i) maintains this fork of [Aaron Francis’s Counselors](https://github.com/aarondfrancis/counselors) independently. [Version 0.6.0](https://github.com/luka2i/counselors/releases/tag/v0.6.0) adds native support for the CLI now called Grok Build, integrates the [Antigravity adapter by Till Pieper and Kiruna Labs](https://github.com/aarondfrancis/counselors/pull/44), and lets you mix Ollama and LM Studio models with hosted agents.
 
 This fork publishes its own [releases](https://github.com/luka2i/counselors/releases) and [changelog](CHANGELOG.md). The executable is still `counselors`.
 
 [Version 0.6.1](https://github.com/luka2i/counselors/releases/tag/v0.6.1) makes cleanup safer, applies strict read-only checks during loop preparation, and stops leftover processes on macOS and Linux.
 
-**In development for v0.7.0** — OpenCode, Cursor Agent, optional retries and a delay between rounds. The installation commands below still install v0.6.1. To try the new features from this checkout, run `npm ci` and `npm run build`, then use `node dist/cli.js` in place of `counselors`.
+**In development for v0.7.0** — unified Grok Build discovery, OpenCode, optional retries and a delay between rounds. The installation commands below still install v0.6.1. To try the new features from this checkout, run `npm ci` and `npm run build`, then use `node dist/cli.js` in place of `counselors`.
 
 ## Install
 
@@ -89,16 +89,15 @@ An **adapter** knows how to launch a CLI. A **profile** is a saved combination o
 | --- | --- | --- | --- |
 | [Claude Code](https://code.claude.com/docs/en/overview) | `claude` | `claude-default` | CLI default, aliases, or built-in presets |
 | [OpenAI Codex](https://github.com/openai/codex) | `codex` | `codex-gpt-6.2-sol` | Explicit model preset |
-| [Grok CLI](https://docs.grok.com/build/overview) | `grok` | `grok-default` | CLI default or a model from the installed CLI |
+| [Grok Build](https://docs.grok.com/build/whats-new) | `grok` or a verified alias (v0.7.0) | `grok-default` | CLI default or a model from the installed CLI |
 | [Antigravity](https://antigravity.google/docs/cli/install) | `agy` | `antigravity-default` | CLI default or a model from the installed CLI |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | `gemini` | Choose manually | Built-in presets for eligible accounts |
 | [Amp](https://ampcode.com/) | `amp` | `amp-default` | Configured default, model ID, or legacy mode |
 | [OpenCode 1.x](https://opencode.ai/docs/cli/) (v0.7.0) | `opencode` | `opencode-default` | CLI default or a full `provider/model` ID |
-| [Cursor Agent](https://cursor.com/cli) (v0.7.0) | `cursor-agent` | `cursor-default` | CLI default or a model available to your account |
 | [Ollama](https://ollama.com/) and [LM Studio](https://lmstudio.ai/docs/cli) | `ollama` or `lms` | Add manually | Exact local model ID |
 | Custom CLI | Your executable | Add manually | Your flags and input format |
 
-Inspect the built-in catalogs before choosing a model. Grok and Antigravity also query their installed CLIs and fall back to the default entry if discovery fails. A listed model can still require a different account or plan.
+Inspect the built-in catalogs before choosing a model. Grok Build, Antigravity and OpenCode also query their installed CLIs and fall back to the default entry if discovery fails. A listed model can still require a different account or plan.
 
 ```bash
 counselors tools models
@@ -106,22 +105,26 @@ counselors tools models grok --json
 counselors tools models antigravity --json
 ```
 
-For interactive setup, use `counselors init` without `--auto`. The `counselors tools add` wizard lets you add a model or a custom executable later. A custom tool can receive the prompt over stdin or a request to read a file. Grok can use the CLI login or `XAI_API_KEY`.
+For interactive setup, use `counselors init` without `--auto`. The `counselors tools add` wizard lets you add a model or a custom executable later. A custom tool can receive the prompt over stdin or a request to read a file. Grok Build can use the CLI login or `XAI_API_KEY`.
 
-### OpenCode and Cursor Agent (v0.7.0)
+### Grok Build and OpenCode (v0.7.0)
 
-Run these commands from the development checkout after building. Choose a model in each wizard and confirm the profile name.
+[Cursor and Grok now share Grok Build](https://grok.com/news/cursor-is-now-grok-build). Keep using the `grok` adapter, existing profile IDs and groups. The unified CLI can also list Composer and third-party models. A model in the catalog may require credits beyond the weekly allowance. Check your plan before sending a real request.
+
+Counselors looks for `grok` first. If missing, it checks `agent` and then `cursor-agent`. Only aliases whose version identifies Grok Build and includes `[unified]` qualify for automatic setup. Check executable paths before use. Version detection identifies the protocol and does not authenticate the publisher.
+
+Run these commands from a development checkout after building. The setup wizards save the selected profiles in your configuration.
 
 ```bash
+node dist/cli.js tools models grok --json
+node dist/cli.js tools add grok
 node dist/cli.js tools models opencode --json
 node dist/cli.js tools add opencode
-node dist/cli.js tools models cursor --json
-node dist/cli.js tools add cursor
 ```
 
+- **Existing Cursor profiles.** Custom tools keep their configured command. Early v0.7.0 preview profiles with `"adapter": "cursor"` can still use the dated legacy `cursor-agent` CLI in sandboxed Ask mode by default. A saved alias that switches to the unified CLI uses the Grok Build protocol. No second provider is added for Cursor.
 - **OpenCode** uses `opencode run --pure` with the prompt on stdin. Use a 1.x CLI that supports `--pure` (tested with 1.19.6). OpenCode 2.5.1 rejects this flag. The adapter requests read access and denies edits, shell commands and access outside the project by default.
-- **Cursor Agent** uses `cursor-agent --print` in Ask mode with the sandbox enabled by default. Sign in with `cursor-agent login` or set `CURSOR_API_KEY`. Another provider may own the shorter `agent` command. Counselors never grants workspace trust automatically.
-- Both adapters offer the CLI default when model discovery fails. Check access with `opencode models --pure` or `cursor-agent --list-models`. Strict reviews skip both providers.
+- Both providers offer the CLI default when model discovery fails. Strict reviews skip both providers.
 
 ## Compare four answers
 
@@ -281,7 +284,7 @@ Run trusted executables in a trusted directory. A read-only agent can still read
 
 **What strict mode covers**
 
-- Claude, Codex, and Gemini report enforced protection. Grok and Amp deep mode report best effort. Antigravity uses session settings and can downgrade when it finds broader or unreadable permission settings.
+- Claude, Codex, and Gemini report enforced protection. Grok Build, OpenCode and Amp deep mode report best effort. Antigravity uses session settings and can downgrade when it finds broader or unreadable permission settings.
 - In v0.6.1, strict Amp profiles require a readable, regular settings file with a nonempty subset of the [bundled read-only tools](assets/amp-readonly-settings.json) and no other settings. Check `doctor` warnings. Custom profiles rely on the level you declare. Native local chat is marked enforced because it receives text.
 - In v0.6.1, strict mode filters dry runs and checks both loop preparation phases. An ineligible `--discovery-tool` stops the run. A preset cannot weaken your configured policy. You can still override it with `--read-only`.
 - In v0.6.0, check the Amp settings file yourself. Dry runs show unfiltered tools and loop preparation skips eligibility checks. Use a trusted discovery profile or skip preparation with a non-preset file loop.
@@ -293,7 +296,8 @@ Run trusted executables in a trusted directory. A read-only agent can still read
 | --- | --- |
 | Profile missing | Compare `counselors ls` with `counselors tools models`. A model catalog lists choices. Only saved profiles can run. |
 | Antigravity returns HTTP 429 | Check the signed-in account and quota with `agy usage`. Respect the retry or reset time. A catalog entry alone does not establish remaining capacity. |
-| No eligible tools | Check the effective permissions with `doctor`. A strict run containing only Grok will have no eligible tools. |
+| Grok Build reports a model is outside weekly usage | Choose a model included in your plan. Retrying cannot change the allowance. |
+| No eligible tools | Check the effective permissions with `doctor`. A strict run containing only Grok Build will have no eligible tools. |
 | Login or model error | Verify the provider CLI directly. `doctor` checks configuration and executable availability. A real prompt tests access. |
 | Empty or unexpected answer | Check the individual Markdown and stderr files. For short, exact tasks use a prompt file with `run`. |
 | Local model fails | Check the runtime, available memory, and exact model ID. The `tools test` probe has a 30-second timeout, which may be too short for a cold start. |

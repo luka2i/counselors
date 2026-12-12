@@ -71,6 +71,10 @@ describe('retry timing', () => {
     { ...failed, stderr: '429\nRetry-After: 61' },
     { ...failed, stderr: '429\nRetry-After: 15' },
     { ...failed, stderr: '429 insufficient_quota' },
+    {
+      ...failed,
+      stderr: '429 Model is not included in your weekly usage. Buy credits.',
+    },
     { ...failed, stderr: 'permission denied (HTTP 503)' },
     { ...failed, stderr: '401 unauthorized' },
     { ...failed, timedOut: true },

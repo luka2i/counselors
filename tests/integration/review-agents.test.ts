@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -57,7 +58,7 @@ describe.skipIf(process.platform === 'win32')('review provider CLIs', () => {
     const cursor = install(
       'cursor-agent',
       `
-      if(args.join(' ')==='--list-models') console.log('auto - Auto');
+      if(args[0]==='--version') console.log('2026.12.10-bbb5732');
       else {
         fs.writeFileSync('cursor.log', args.join(' '));
         if(process.env.CURSOR_API_KEY!=='test-only'||args.includes('--trust')) process.exit(1);
@@ -84,17 +85,13 @@ describe.skipIf(process.platform === 'win32')('review provider CLIs', () => {
     writeFileSync(join(cwd, 'input.md'), 'Review fixture');
   });
   afterEach(() => rmSync(cwd, { recursive: true, force: true }));
-  it('lists selectable models without running a prompt', () => {
-    for (const [id, model] of [
-      ['cursor', 'auto'],
-      ['opencode', 'vendor/nested/model'],
-    ]) {
-      const result = run('tools', 'models', id);
-      expect(result.status, result.stderr).toBe(0);
-      expect(
-        JSON.parse(result.stdout)[id].map((m: { id: string }) => m.id),
-      ).toEqual(['default', model]);
-    }
+  it('lists OpenCode models and omits the old Cursor catalog', () => {
+    const result = run('tools', 'models', 'opencode');
+    expect(result.status, result.stderr).toBe(0);
+    expect(
+      JSON.parse(result.stdout).opencode.map((m: { id: string }) => m.id),
+    ).toEqual(['default', 'vendor/nested/model']);
+    expect(run('tools', 'models', 'cursor').status).toBe(1);
     expect(existsSync(join(cwd, 'cursor.log'))).toBe(false);
     expect(existsSync(join(cwd, 'open.log'))).toBe(false);
   });
@@ -140,3 +137,104 @@ describe.skipIf(process.platform === 'win32')('review provider CLIs', () => {
     expect(existsSync(join(cwd, 'open.log'))).toBe(false);
   });
 });
+
+describe.skipIf(process.platform === 'win32')(
+  'unified Grok Build discovery',
+  () => {
+    beforeEach(() => {
+      cwd = mkdtempSync(join(tmpdir(), 'counselors-grok-'));
+      symlinkSync(process.execPath, join(cwd, 'node'));
+    });
+    afterEach(() => rmSync(cwd, { recursive: true, force: true }));
+
+    function probe(...args: string[]) {
+      return spawnSync(process.execPath, [cli, ...args], {
+        cwd,
+        env: {
+          HOME: cwd,
+          PATH: cwd,
+          XDG_CONFIG_HOME: cwd,
+          XAI_API_KEY: 'test-only',
+          CURSOR_API_KEY: 'other-test-only',
+        },
+        encoding: 'utf8',
+        timeout: 12000,
+      });
+    }
+
+    const unified = `
+    if(args[0]==='--version') {
+      if(process.env.XAI_API_KEY || process.env.CURSOR_API_KEY) process.exit(2);
+      console.log('grok 2.0.15 (build 123) [unified]');
+    } else if (args[0]==='models') {
+      console.log('  * grok-4.7 (default)\\n  - composer-2.5');
+    } else {
+      fs.writeFileSync('invoked',args.join(' '));
+      if(process.env.CURSOR_API_KEY || !args.includes('--prompt-file')) process.exit(3);
+      console.log('OK');
+    }
+  `;
+    const unrelated = `
+    if(args[0]==='--version') console.log('Other agent 2.0.15 [unified]');
+    else fs.writeFileSync('unexpected','called');
+  `;
+
+    it('uses a verified agent for discovery, model listing and dispatch, then catches a changed alias', () => {
+      const path = install('agent', unified);
+      const init = probe('init', '--auto');
+      expect(init.status, init.stderr).toBe(0);
+      const profiles = JSON.parse(init.stdout).configured;
+      expect(profiles).toContainEqual(
+        expect.objectContaining({
+          adapter: 'grok',
+          id: 'grok-default',
+          binary: path,
+        }),
+      );
+      expect(
+        profiles.some((t: { adapter: string }) => t.adapter === 'cursor'),
+      ).toBe(false);
+      const models = probe('tools', 'models', 'grok', '--json');
+      expect(
+        JSON.parse(models.stdout).grok.map((m: { id: string }) => m.id),
+      ).toEqual(['default', 'grok-4.7', 'composer-2.5']);
+      writeFileSync(join(cwd, 'input.md'), 'test');
+      const dispatch = () =>
+        probe('run', '-t', 'grok-default', '-f', 'input.md', '--json');
+      const result = dispatch();
+      expect(result.status, result.stderr).toBe(0);
+      expect(readFileSync(join(cwd, 'invoked'), 'utf8')).toContain(
+        '--sandbox read-only',
+      );
+      install('agent', unrelated);
+      const failed = dispatch();
+      expect(failed.stderr + failed.stdout).toContain('Cannot verify agent');
+      expect(existsSync(join(cwd, 'unexpected'))).toBe(false);
+    });
+
+    it('skips unrelated agent binaries and an unmerged cursor-agent', () => {
+      install('agent', unrelated);
+      install(
+        'cursor-agent',
+        unrelated.replace('Other agent 2.0.15 [unified]', '2026.12.10-bbb5732'),
+      );
+      const models = probe('tools', 'models', 'grok', '--json');
+      expect(
+        JSON.parse(models.stdout).grok.map((m: { id: string }) => m.id),
+      ).toEqual(['default']);
+      expect(existsSync(join(cwd, 'unexpected'))).toBe(false);
+    });
+
+    it('prefers an existing grok binary and never adds a second provider', () => {
+      const path = install('grok', "console.log('grok 1.0.106')");
+      install('agent', unified);
+      const init = probe('init', '--auto');
+      const profiles = JSON.parse(init.stdout).configured.filter(
+        (t: { adapter: string }) => ['cursor', 'grok'].includes(t.adapter),
+      );
+      expect(profiles).toEqual([
+        expect.objectContaining({ adapter: 'grok', binary: path }),
+      ]);
+    });
+  },
+);

@@ -45,6 +45,7 @@ export function getExtendedSearchPaths(): string[] {
     join(home, '.volta', 'bin'),
     join(home, '.bun', 'bin'),
     join(home, '.opencode', 'bin'),
+    join(home, '.grok', 'bin'),
   ];
 
   // NVM

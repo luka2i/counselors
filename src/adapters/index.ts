@@ -3,7 +3,6 @@ import { AmpAdapter } from './amp.js';
 import { AntigravityAdapter } from './antigravity.js';
 import { ClaudeAdapter } from './claude.js';
 import { CodexAdapter } from './codex.js';
-import { CursorAdapter } from './cursor.js';
 import { CustomAdapter } from './custom.js';
 import { GeminiAdapter } from './gemini.js';
 import { GrokAdapter } from './grok.js';
@@ -17,7 +16,6 @@ const builtInAdapters: Record<string, () => ToolAdapter> = {
   amp: () => new AmpAdapter(),
   antigravity: () => new AntigravityAdapter(),
   opencode: () => new OpenCodeAdapter(),
-  cursor: () => new CursorAdapter(),
 };
 
 export function getAdapter(id: string, config?: ToolConfig): ToolAdapter {
@@ -48,6 +46,10 @@ export function resolveAdapter(
   id: string,
   toolConfig: ToolConfig,
 ): ToolAdapter {
+  // Only the early 0.7 preview wrote this adapter key. Preserve user-defined
+  // tools named "cursor" and never create another profile during discovery.
+  if (toolConfig.adapter === 'cursor' && !toolConfig.custom)
+    return new GrokAdapter('cursor');
   const baseId = toolConfig.adapter ?? id;
   return isBuiltInTool(baseId)
     ? getAdapter(baseId)

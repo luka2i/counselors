@@ -61,7 +61,7 @@ function transientFailure(result: ExecResult): boolean {
   const message = result.stderr;
   // Avoid replaying authentication, billing, usage cap or permission failures.
   if (
-    /\b(?:40[013]|insufficient_quota|unauthorized|forbidden|billing|authentication|permission denied|invalid api key|usage limit|quota exceeded|exhausted credits)\b/i.test(
+    /\b(?:40[013]|insufficient_quota|unauthorized|forbidden|billing|authentication|permission denied|invalid api key|usage limit|not included in your weekly usage|buy credits|quota exceeded|exhausted credits)\b/i.test(
       message,
     )
   )

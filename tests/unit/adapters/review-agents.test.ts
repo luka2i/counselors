@@ -20,9 +20,8 @@ const empty: ExecResult = {
 };
 afterEach(() => vi.unstubAllEnvs());
 
-const reviewProviders = ['cursor', 'opencode'];
-it.each(reviewProviders)('restricts %s flags and policy', (id) => {
-  const adapter = getAdapter(id);
+it('restricts OpenCode flags and policy', () => {
+  const adapter = getAdapter('opencode');
   expect(adapter.readOnly.level).toBe('bestEffort');
   expect(() =>
     adapter.buildInvocation({ ...req, readOnlyPolicy: 'enforced' }),
@@ -82,48 +81,4 @@ it('restricts OpenCode tools and keeps nested model IDs intact', () => {
       stderr: 'Unrecognized flag: --pure in command opencode run',
     }).error,
   ).toContain('OpenCode 1.x');
-});
-
-it('uses only cursor-agent, passes credentials in the environment and never grants trust', () => {
-  vi.stubEnv('CURSOR_API_KEY', 'test-value');
-  const adapter = getAdapter('cursor');
-  expect(adapter.commands).toEqual(['cursor-agent']);
-  expect(() =>
-    adapter.validateRestrictedFlags?.([
-      '--model',
-      'example[context=1m,effort=high]',
-    ]),
-  ).not.toThrow();
-  const { cmd, args, env } = adapter.buildInvocation({
-    ...req,
-    extraFlags: ['--model', 'composer-2.5'],
-  });
-  expect(cmd).toBe('cursor-agent');
-  expect(args).toEqual([
-    '--print',
-    '--output-format',
-    'text',
-    '--model',
-    'composer-2.5',
-    '--mode',
-    'ask',
-    '--sandbox',
-    'enabled',
-    expect.stringContaining(req.promptFilePath),
-  ]);
-  expect(env).toEqual({ CURSOR_API_KEY: 'test-value' });
-  expect(
-    adapter.buildInvocation({
-      ...req,
-      readOnlyPolicy: 'none',
-      promptFilePath: '',
-    }).args,
-  ).toContain('ask');
-  expect(
-    adapter.parseResult?.({
-      ...empty,
-      exitCode: 1,
-      stderr: "Authentication required. Run 'agent login'",
-    }).error,
-  ).toContain('cursor-agent login');
 });

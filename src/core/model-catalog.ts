@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import stripAnsi from 'strip-ansi';
 import { sanitizeId } from '../constants.js';
 import type { ToolAdapter } from '../types.js';
+import { discoverTool, findBinary } from './discovery.js';
 
 type Preset = ToolAdapter['models'][number];
 
@@ -18,11 +19,6 @@ export function parseModelCatalog(adapterId: string, output: string): Preset[] {
         break;
       case 'opencode':
         match = /^([\w][\w.-]*\/[\w][\w./:+-]*)$/.exec(line.trim());
-        break;
-      case 'cursor':
-        match = /^(?:[-*]\s+)?([\w][\w./:+-]*)(?:\s+[-–—]\s+|\t+)(.+)$/.exec(
-          line.trim(),
-        );
         break;
       default:
         continue;
@@ -42,14 +38,20 @@ export function parseModelCatalog(adapterId: string, output: string): Preset[] {
 }
 
 // Only run provider CLIs during explicit discovery, never during dispatch.
-export function setupModels(adapter: ToolAdapter, binary: string | null) {
+export function setupModels(adapter: ToolAdapter, binary?: string | null) {
   const commands: Record<string, string[]> = {
     grok: ['models'],
     antigravity: ['models'],
     opencode: ['models', '--pure'],
-    cursor: ['--list-models'],
   };
-  if (!binary || !Object.hasOwn(commands, adapter.id)) return adapter.models;
+  if (!Object.hasOwn(commands, adapter.id)) return adapter.models;
+  if (binary === undefined) {
+    binary =
+      adapter.commands.length > 1
+        ? discoverTool(adapter.commands).path
+        : findBinary(adapter.commands[0]);
+  }
+  if (!binary) return adapter.models;
   try {
     const output = execFileSync(binary, commands[adapter.id], {
       encoding: 'utf8',

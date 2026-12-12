@@ -9,7 +9,11 @@ import {
 } from '../constants.js';
 import { hasReadOnlyAmpSettings } from '../core/amp-utils.js';
 import { loadConfig } from '../core/config.js';
-import { findBinary, getBinaryVersion } from '../core/discovery.js';
+import {
+  findBinary,
+  getBinaryVersion,
+  grokProtocol,
+} from '../core/discovery.js';
 import { detectInstallation } from '../core/upgrade.js';
 import type { DoctorCheck } from '../types.js';
 import { info } from '../ui/logger.js';
@@ -83,7 +87,18 @@ export function registerDoctorCommand(program: Command): void {
 
         // Version check
         const version = getBinaryVersion(binaryPath);
-        if (version) {
+        const adapter = resolveAdapter(id, toolConfig);
+        if (
+          adapter.id === 'grok' &&
+          !grokProtocol(binaryPath, version, toolConfig.adapter === 'cursor')
+        ) {
+          checks.push({
+            name: `${id}: version`,
+            status: 'fail',
+            message:
+              'The saved alias no longer identifies Grok Build. Check the binary or run counselors tools add grok.',
+          });
+        } else if (version) {
           checks.push({
             name: `${id}: version`,
             status: 'pass',
@@ -105,7 +120,6 @@ export function registerDoctorCommand(program: Command): void {
         // bestEffort through this call — reading `adapter.readOnly.level`
         // directly silently reported "enforced" even when the live grant
         // was known to be broader.
-        const adapter = resolveAdapter(id, toolConfig);
         const readOnlyLevel = adapter.getEffectiveReadOnlyLevel(toolConfig);
 
         checks.push({

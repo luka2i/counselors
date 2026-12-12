@@ -40,19 +40,3 @@ it('keeps nested OpenCode model IDs separate from profile names', () => {
     },
   ]);
 });
-
-it('accepts Cursor model rows, skips banners and strips terminal colors', () => {
-  expect(
-    parseModelCatalog(
-      'cursor',
-      'Available models\n\x1b[32mcomposer-2.5\x1b[0m - Composer 2.5\nauto\tAuto\nError: Authentication required',
-    ),
-  ).toEqual([
-    {
-      id: 'composer-2.5',
-      name: 'Composer 2.5',
-      extraFlags: ['--model', 'composer-2.5'],
-    },
-    { id: 'auto', name: 'Auto', extraFlags: ['--model', 'auto'] },
-  ]);
-});

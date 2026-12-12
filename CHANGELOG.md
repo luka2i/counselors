@@ -12,10 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Retry individual transient failures with `--retries` and `--retry-delay` in runs and loops. Retries are opt-in, share the tool timeout and record the total attempt count.
 - Space out review rounds with `--round-delay`. Waits respect the remaining loop duration and can be interrupted. Inspired by [Sergei Zharinov’s upstream proposal](https://github.com/aarondfrancis/counselors/pull/33).
 - Discover OpenCode 1.x models and send prompts over stdin. The restricted tool policy builds on [Mark Jaquith’s OpenCode work](https://github.com/markjaquith/counselors/blob/1da4098d66cdb1413d44ed96598a438fabc4fdbc/src/adapters/opencode.ts).
-- Discover Cursor Agent models and request sandboxed Ask mode with `cursor-agent`. The file-based prompt follows [Alex Powell’s Cursor work](https://github.com/theblindfrog/counselors/blob/691f452744aef9a81585dea9976b05de22968017/src/adapters/cursor-agent.ts). Both new adapters are best effort and are excluded from strict runs.
+- Discover [unified Grok Build](https://docs.grok.com/build/whats-new) under `grok`, `agent` or `cursor-agent`. Check shared aliases before use, keep the `grok` adapter ID and avoid duplicate Cursor discovery. Existing preview profiles retain legacy prompt handling inspired by [Alex Powell’s Cursor work](https://github.com/theblindfrog/counselors/blob/691f452744aef9a81585dea9976b05de22968017/src/adapters/cursor-agent.ts).
 
 ### Fixed
 
+- Skip retries for Grok Build weekly allowance and credit errors, even when the CLI also reports HTTP 429.
 - Report provider-specific failures during setup probes and loop preparation, including empty responses flagged by an adapter.
 
 ## 0.6.1

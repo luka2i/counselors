@@ -8,7 +8,7 @@ export abstract class ReviewAgent extends BaseAdapter {
   modelFlag = '--model';
   models = [{ id: 'default', name: 'CLI default model', recommended: true }];
 
-  protected abstract readonly allowedFlags: string[];
+  protected allowedFlags?: string[];
 
   protected flags(req: RunRequest): string[] {
     if (req.readOnlyPolicy === 'enforced')
@@ -20,6 +20,7 @@ export abstract class ReviewAgent extends BaseAdapter {
   }
 
   validateRestrictedFlags(flags: string[]): void {
+    if (!this.allowedFlags) return;
     for (let i = 0; i < flags.length; i += 2) {
       const value = flags[i + 1];
       if (
