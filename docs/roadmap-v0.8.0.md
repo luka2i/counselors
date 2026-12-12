@@ -1,10 +1,10 @@
 # Counselors v0.8.0 plan
 
-All three changes are in the development branch. See the [preview commands](../README.md#automatic-model-catalogs-in-the-v080-preview) to try them. The [fork review](fork-review-2026-12-12.md) explains which implementations informed the plan.
+All three changes are implemented for v0.8.0. See the [CLI examples](../README.md#automatic-model-catalogs) to try them. The [fork review](fork-review-2026-12-12.md) explains which implementations informed the plan.
 
 ## 1. Refresh model catalogs during setup
 
-**In review.** Make new models selectable without waiting for a Counselors release. Read the provider's own metadata when a user lists models or opens a model picker. Keep saved profiles, groups and non-interactive setup defaults stable.
+Make new models selectable without waiting for a Counselors release. Read the provider's own metadata when a user lists models or opens a model picker. Keep saved profiles, groups and non-interactive setup defaults stable.
 
 - Cover the seven built-in adapters and both local runtimes. Show the source, the last successful check and any fallback. Keep plain JSON output compatible.
 - Cache for six hours, check local installations on each lookup and offer explicit refresh and offline modes. Keep the last good snapshot when a probe fails.
@@ -13,7 +13,7 @@ All three changes are in the development branch. See the [preview commands](../R
 
 ## 2. Review committed changes against a base branch
 
-**In review.** In v0.7.0, `--context .` gathers staged and unstaged changes. A clean checkout after a push can leave a reviewer with an empty diff. Use explicit `--diff branch --base origin/main` to review what HEAD introduced since the merge base. Preserve today's default scope. A feature branch's tracking ref often points at the very commit being reviewed.
+In v0.7.0, `--context .` gathers staged and unstaged changes. A clean checkout after a push can leave a reviewer with an empty diff. Use explicit `--diff branch --base origin/main` to review what HEAD introduced since the merge base. Preserve today's default scope. A feature branch's tracking ref often points at the very commit being reviewed.
 
 - Share the same context builder across run and loop. Show the selected base and resolved commit IDs in the report. Never fetch, switch branches or widen tool permissions implicitly.
 - Resolve the base to a commit with argument-safe Git calls. Reject invalid revisions. Disable external diff drivers and text conversion. Apply the existing context budget and report truncation.
@@ -21,7 +21,7 @@ All three changes are in the development branch. See the [preview commands](../R
 
 ## 3. Make a final comparison optional
 
-**In review.** The existing Markdown summary remains local. With `--synthesize <profile>`, the selected reviewer writes a separate comparison of agreement, disagreements and evidence from the last round’s successful responses.
+The existing Markdown summary remains local. With `--synthesize <profile>`, the selected reviewer writes a separate comparison of agreement, disagreements and evidence from the last round’s successful responses.
 
 - Show which profile will receive the reports. Never send local results to a hosted model implicitly. Treat report text as untrusted input and pass bounded text only.
 - Apply the requested read-only policy, timeout and cost controls. Keep original responses and summary available if synthesis fails. Record the extra call separately.

@@ -18,6 +18,8 @@ This fork publishes its own [releases](https://github.com/luka2i/counselors/rele
 
 [Version 0.7.0](https://github.com/luka2i/counselors/releases/tag/v0.7.0) adds [Grok Build discovery and OpenCode support](#grok-build-and-opencode), plus [optional retries and pauses between rounds](#retries-and-round-delays). Existing Grok profiles keep their IDs. Retries and round delays are off by default.
 
+Version 0.8.0 adds [automatic model catalogs](#automatic-model-catalogs), [branch reviews](#review-committed-changes) and [optional comparisons](#opt-in-to-a-final-comparison). To test a checkout before its release, use `npm ci` and `npm run build` in the checkout, then substitute `node dist/cli.js` for `counselors` in the examples.
+
 ## Install
 
 Choose one method. The examples use Bash. Install and sign in to at least one [provider CLI](#providers) separately, or start with [local models](#local-models).
@@ -33,16 +35,16 @@ counselors --version
 
 ### Standalone on macOS or Linux
 
-The installer supports arm64 and x64. It checks the binary against its release SHA-256 checksum. Download the [v0.7.0 installer](https://github.com/luka2i/counselors/blob/v0.7.0/install.sh) in a scratch directory and review it before running it.
+The installer supports arm64 and x64. It checks the binary against its release SHA-256 checksum. Download the [pinned installer](https://github.com/luka2i/counselors/blob/v0.7.0/install.sh) in a scratch directory and review it before running it.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/luka2i/counselors/v0.7.0/install.sh -o install-counselors.sh
 ```
 
-The default destination is `~/.local/bin`. Set `INSTALL_DIR` to change it. Put that directory first on your `PATH` if you have another copy installed.
+The default destination is `~/.local/bin`. Set `INSTALL_DIR` to change it. The installer selects the latest published release by default. Set `COUNSELORS_VERSION` to pin a published tag. Put that directory first on your `PATH` if you have another copy installed.
 
 ```bash
-COUNSELORS_VERSION=v0.7.0 bash install-counselors.sh
+bash install-counselors.sh
 export PATH="${INSTALL_DIR:-$HOME/.local/bin}:$PATH"
 counselors --version
 ```
@@ -107,25 +109,23 @@ counselors tools models antigravity --json
 
 For interactive setup, use `counselors init` without `--auto`. The `counselors tools add` wizard lets you add a model or a custom executable later. A custom tool can receive the prompt over stdin or a request to read a file. Grok Build can use the CLI login or `XAI_API_KEY`.
 
-### Automatic model catalogs in the v0.8.0 preview
+### Automatic model catalogs
 
-The [v0.8.0 preview](docs/roadmap-v0.8.0.md) includes model discovery, [branch reviews](#review-committed-changes-in-the-v080-preview) and [optional comparisons](#opt-in-to-a-final-comparison-in-the-v080-preview). The examples below use a build from this branch. The latest stable release, v0.7.0, already queries Grok Build, Antigravity and OpenCode.
+With Counselors 0.8.0 or later, inspect all providers or refresh a single catalog.
 
 ```bash
-npm ci
-npm run build
-node dist/cli.js tools models --details
-node dist/cli.js tools models codex --refresh --json --details
-node dist/cli.js tools models --offline --json
+counselors tools models --details
+counselors tools models codex --refresh --json --details
+counselors tools models --offline --json
 ```
 
 Listing models or opening the interactive `init` or `tools add` picker refreshes the requested provider when its snapshot is missing or six hours old. Ollama and LM Studio are checked every time. In a terminal, omit the model ID from `tools add-local` to choose an installed model. Scripts should supply the exact ID.
 
 | Provider | Discovery source |
 | --- | --- |
-| Claude Code | Most recently modified local Claude Code model catalog, plus stable aliases |
+| Claude Code | Newest readable local Claude Code model catalog, plus stable aliases |
 | Codex | Visible entries from `codex debug models`, then the local Codex model cache |
-| Gemini CLI | Model constants read as text from supported npm bundles |
+| Gemini CLI | Built-in presets supplemented with model constants from supported npm bundles |
 | Grok Build | `grok models` or the same command on a verified unified alias |
 | Antigravity | `agy models` |
 | Amp | `amp models --json` with a signed-in CLI, plus existing mode presets |
@@ -136,7 +136,7 @@ Listing models or opening the interactive `init` or `tools add` picker refreshes
 - `--refresh` checks the source immediately. Provider CLIs may contact their services. Counselors sends no inference prompt.
 - `--offline` only reads saved Counselors snapshots and built-in defaults. It never launches a provider. Use it separately from `--refresh`.
 - `--json` keeps the provider-to-array format. Add `--details` for `models`, `source`, `status` and `checkedAt`. The timestamp records when Counselors successfully read that source. A vendor cache or installed bundle may itself be older.
-- A failed check keeps the last successful list as `stale`. With no snapshot, the provider shows built-in presets (`fallback`) or `unavailable`. An empty list from a working local runtime means it reported no installed models.
+- A failed check keeps the last successful list as `stale`. With no snapshot, the provider shows built-in presets (`fallback`) or `unavailable`. An empty list from a working local runtime means it reported no eligible local chat models.
 
 Snapshots live in `model-cache/` beside `config.json`. Refreshing never rewrites saved profiles or groups. Use `--refresh` after changing accounts or provider settings. The catalog does not verify quotas or model access. Custom executables have no common discovery protocol and are never probed by this command. `init --auto` keeps its recommended defaults. `run` and `loop` do no catalog discovery.
 
@@ -178,6 +178,8 @@ That last detail is worth testing even though only one reviewer mentioned it. Se
 
 Native chat sends text to the local CLI. Put the relevant code in the prompt because these profiles cannot open repository files on their own. For a local-only run, explicitly select local profile IDs.
 
+Ollama can list [cloud models](https://docs.ollama.com/cloud/models) alongside downloaded models. Counselors filters known cloud tags and remote aliases during setup. A custom `OLLAMA_HOST` must be a loopback address and is saved with new Ollama profiles. Existing profiles are unchanged. If an explicit ID cannot be checked or an alias later changes, the server decides where inference runs. For sensitive data, [disable cloud features on the server](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features) with `OLLAMA_NO_CLOUD=1`.
+
 Start the service for your chosen runtime. Check which models are already installed with the corresponding command.
 
 ```bash
@@ -212,17 +214,17 @@ counselors mkdir "Which comparison is wrong?" --context review.md --json
 
 Since v0.6.1, `-f` with `--context` writes the combined prompt into a fresh run directory. File and stdin tools receive the same context. With v0.6.0, put the context in the file yourself and use `-f` alone. Using `-f` alone inside an existing output subdirectory can overwrite previous reports.
 
-### Review committed changes in the v0.8.0 preview
+### Review committed changes
 
 On a feature branch, select a local base ref such as `origin/main`. Preview the prompt without contacting a model. The second example shows the planned invocation for a configured profile.
 
 ```bash
-node dist/cli.js mkdir "Review the committed changes" --diff branch --base origin/main --json
-node dist/cli.js run "Review the committed changes" -t codex-gpt-6.2-sol --diff branch --base origin/main --dry-run
+counselors mkdir "Review the committed changes" --diff branch --base origin/main --json
+counselors run "Review the committed changes" -t codex-gpt-6.2-sol --diff branch --base origin/main --dry-run
 ```
 
 - `run`, `loop` and `mkdir` compare the merge base with the current HEAD. The patch excludes pending edits and changes unique to the base. Counselors uses local refs without fetching or switching branches. An empty comparison or unresolved base stops the command before dispatch.
-- The prompt and reports show the base, resolved commits and any truncation. JSON includes `branchDiff`. Explicit `--context` files still come from disk and take priority within the context budget. The diff sets what Counselors includes in the prompt. An agent with repository access can still inspect the working directory.
+- The prompt and reports show the base, resolved commits and any truncation. JSON includes `branchDiff`. Explicit `--context` files come from disk and take priority within `maxContextKb` (50 KiB by default, capped at 10 MiB). If they leave no room for a branch diff, the command stops before dispatch. A partial branch diff triggers a warning and includes a file summary when it fits. The diff sets what Counselors includes in the prompt. An agent with repository access can still inspect the working directory.
 - `--diff working` is equivalent to `--context .`. A clean working tree never triggers an implicit branch review. Drop `--dry-run` to dispatch.
 
 ## Multi-round reviews
@@ -257,20 +259,20 @@ counselors loop -t codex-gpt-6.2-sol -f review.md --rounds 3 --round-delay 30s -
 - Delays start at two seconds and double up to 60 seconds. Use `--retry-delay` with a positive retry count to change the first delay. A `Retry-After` header on its own line can extend the wait. If it requires more than 60 seconds or the wait would use up the remaining timeout, Counselors stops retrying. With retries enabled, the tool report includes `attempts` counting the initial request.
 - `--round-delay` adds a pause before each subsequent round, up to 24 hours. It defaults to zero. The pause counts toward `--duration`. Press Ctrl+C to cancel a wait.
 
-### Opt in to a final comparison in the v0.8.0 preview
+### Opt in to a final comparison
 
 Use `--synthesize <profile>` with `run` or `loop` to ask one saved profile to compare successful answers. The reviewer can be one of the original profiles. Preview the destination first. Replace the profile IDs with your own.
 
 ```bash
-node dist/cli.js run -t claude-default,codex-gpt-6.2-sol -f review.md --synthesize codex-gpt-6.2-sol --dry-run
-node dist/cli.js loop -t ollama-demo,studio-demo -f review.md --rounds 2 --synthesize studio-demo --dry-run
+counselors run -t claude-default,codex-gpt-6.2-sol -f review.md --synthesize codex-gpt-6.2-sol --dry-run
+counselors loop -t ollama-demo,studio-demo -f review.md --rounds 2 --synthesize studio-demo --dry-run
 ```
 
 **Check the recipient before removing `--dry-run`.** Choosing a hosted reviewer sends it excerpts that can include local answers and private code. For a local workflow, select local profiles for the original reviews and the comparison. The extra invocation can consume quota. With no `--synthesize` flag, only the existing local summaries are generated.
 
 - Counselors compares nonempty, successful answers from the last round only. It skips the extra call if fewer than two responses fit, the loop stops due to cancellation, or the time budget expires.
-- The prompt contains instructions and labelled excerpts captured in memory. The comparison uses a fresh temporary working directory. Counselors never expands file references from report text. The selected CLI still controls its own tool access.
-- The serialized prompt shares `maxContextKb` across reviewers with a maximum of 1 MiB. The profile timeout, read-only policy and retry settings apply. A loop also limits the comparison to its remaining duration.
+- The prompt contains instructions and labelled excerpts captured in memory. The comparison uses a fresh temporary working directory. Counselors never expands file references from report text. The reviewer gets at least `bestEffort` read-only restrictions even when the original run uses `--read-only off`. The CLI and its configuration determine which tools are available. Use a trusted profile. A temporary directory alone cannot prevent file or network access.
+- The serialized prompt shares `maxContextKb` across reviewers with a maximum of 1 MiB. The profile timeout, read-only policy and retry settings apply. A timed loop may stop before another round to leave time for the comparison. It estimates the time needed from the last round and still skips comparison if the deadline has passed.
 - Check `synthesis.status` in `run.json` separately from `tools`. The `sources` and `truncated` arrays identify the excerpts used. The nested `report` records the extra invocation, output path and any available cost. A failed comparison leaves the original answers and local summary available.
 
 ## Results and automation
@@ -281,7 +283,7 @@ By default, each run gets a timestamped directory under `./agents/counselors/`. 
 | --- | --- |
 | `run.json` | Tool IDs, statuses, durations, word counts, and paths. Loops also include `rounds` and `totalRounds`. |
 | `<profile>.md` and `<profile>.stderr` | The CLI’s stdout and diagnostics. Some CLIs include loading progress in stdout. |
-| `synthesis/<profile>.md` | Optional comparison in the v0.8.0 preview. Check `synthesis.status` before using it. |
+| `synthesis/<profile>.md` | Optional comparison. Check `synthesis.status` before using it. |
 | `summary.md` | Single-run status and extracted headings. Counselors builds this locally without another model call. |
 | `round-N/` and `final-notes.md` | Each round has a prompt, tool reports, and `round-notes.md`. The final notes cover all rounds. |
 

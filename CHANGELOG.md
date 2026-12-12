@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.8.0
 
 ### Added
 
@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ask a saved profile to compare successful responses with `--synthesize <profile>`. Keep primary reports, cost information and comparison status separate.
 - Refresh model catalogs for all seven built-in adapters and both local runtimes when listing or selecting models. Check the source and timestamp with `tools models --details`, force a check with `--refresh`, or read saved presets with `--offline`.
 - Choose an installed Ollama or LM Studio model interactively with `tools add-local`. The existing explicit model argument still works in scripts.
+
+### Changed
+
+- Filter known cloud entries from local Ollama selection. New profiles preserve custom loopback endpoints for native and Codex dispatch.
+- Warn about truncated branch patches. Mark working diffs incomplete when staged changes use the full budget and unstaged changes remain.
+- Allocate comparison space among successful answers, limit reviewer tools and reserve time for a final comparison in timed loops.
 
 ## 0.7.0
 
