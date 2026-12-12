@@ -16,7 +16,7 @@ This fork publishes its own [releases](https://github.com/luka2i/counselors/rele
 
 [Version 0.6.1](https://github.com/luka2i/counselors/releases/tag/v0.6.1) makes cleanup safer, applies strict read-only checks during loop preparation, and stops leftover processes on macOS and Linux.
 
-**In development for v0.7.0** — unified Grok Build discovery, OpenCode, optional retries and a delay between rounds. The installation commands below still install v0.6.1. To try the new features from this checkout, run `npm ci` and `npm run build`, then use `node dist/cli.js` in place of `counselors`.
+[Version 0.7.0](https://github.com/luka2i/counselors/releases/tag/v0.7.0) adds [Grok Build discovery and OpenCode support](#grok-build-and-opencode), plus [optional retries and pauses between rounds](#retries-and-round-delays). Existing Grok profiles keep their IDs. Retries and round delays are off by default.
 
 ## Install
 
@@ -33,16 +33,16 @@ counselors --version
 
 ### Standalone on macOS or Linux
 
-The installer supports arm64 and x64. It checks the binary against its release SHA-256 checksum. Download the [v0.6.1 installer](https://github.com/luka2i/counselors/blob/v0.6.1/install.sh) in a scratch directory and review it before running it.
+The installer supports arm64 and x64. It checks the binary against its release SHA-256 checksum. Download the [v0.7.0 installer](https://github.com/luka2i/counselors/blob/v0.7.0/install.sh) in a scratch directory and review it before running it.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/luka2i/counselors/v0.6.1/install.sh -o install-counselors.sh
+curl -fsSL https://raw.githubusercontent.com/luka2i/counselors/v0.7.0/install.sh -o install-counselors.sh
 ```
 
 The default destination is `~/.local/bin`. Set `INSTALL_DIR` to change it. Put that directory first on your `PATH` if you have another copy installed.
 
 ```bash
-COUNSELORS_VERSION=v0.6.1 bash install-counselors.sh
+COUNSELORS_VERSION=v0.7.0 bash install-counselors.sh
 export PATH="${INSTALL_DIR:-$HOME/.local/bin}:$PATH"
 counselors --version
 ```
@@ -89,11 +89,11 @@ An **adapter** knows how to launch a CLI. A **profile** is a saved combination o
 | --- | --- | --- | --- |
 | [Claude Code](https://code.claude.com/docs/en/overview) | `claude` | `claude-default` | CLI default, aliases, or built-in presets |
 | [OpenAI Codex](https://github.com/openai/codex) | `codex` | `codex-gpt-6.2-sol` | Explicit model preset |
-| [Grok Build](https://docs.grok.com/build/whats-new) | `grok` or a verified alias (v0.7.0) | `grok-default` | CLI default or a model from the installed CLI |
+| [Grok Build](https://docs.grok.com/build/whats-new) | `grok` or a verified alias | `grok-default` | CLI default or a model from the installed CLI |
 | [Antigravity](https://antigravity.google/docs/cli/install) | `agy` | `antigravity-default` | CLI default or a model from the installed CLI |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | `gemini` | Choose manually | Built-in presets for eligible accounts |
 | [Amp](https://ampcode.com/) | `amp` | `amp-default` | Configured default, model ID, or legacy mode |
-| [OpenCode 1.x](https://opencode.ai/docs/cli/) (v0.7.0) | `opencode` | `opencode-default` | CLI default or a full `provider/model` ID |
+| [OpenCode 1.x](https://opencode.ai/docs/cli/) | `opencode` | `opencode-default` | CLI default or a full `provider/model` ID |
 | [Ollama](https://ollama.com/) and [LM Studio](https://lmstudio.ai/docs/cli) | `ollama` or `lms` | Add manually | Exact local model ID |
 | Custom CLI | Your executable | Add manually | Your flags and input format |
 
@@ -107,19 +107,19 @@ counselors tools models antigravity --json
 
 For interactive setup, use `counselors init` without `--auto`. The `counselors tools add` wizard lets you add a model or a custom executable later. A custom tool can receive the prompt over stdin or a request to read a file. Grok Build can use the CLI login or `XAI_API_KEY`.
 
-### Grok Build and OpenCode (v0.7.0)
+### Grok Build and OpenCode
 
 [Cursor and Grok now share Grok Build](https://grok.com/news/cursor-is-now-grok-build). Keep using the `grok` adapter, existing profile IDs and groups. The unified CLI can also list Composer and third-party models. A model in the catalog may require credits beyond the weekly allowance. Check your plan before sending a real request.
 
 Counselors looks for `grok` first. If missing, it checks `agent` and then `cursor-agent`. Only aliases whose version identifies Grok Build and includes `[unified]` qualify for automatic setup. Check executable paths before use. Version detection identifies the protocol and does not authenticate the publisher.
 
-Run these commands from a development checkout after building. The setup wizards save the selected profiles in your configuration.
+List the models for each installed CLI. Use the setup wizards to save the profiles you want.
 
 ```bash
-node dist/cli.js tools models grok --json
-node dist/cli.js tools add grok
-node dist/cli.js tools models opencode --json
-node dist/cli.js tools add opencode
+counselors tools models grok --json
+counselors tools add grok
+counselors tools models opencode --json
+counselors tools add opencode
 ```
 
 - **Existing Cursor profiles.** Custom tools keep their configured command. Early v0.7.0 preview profiles with `"adapter": "cursor"` can still use the dated legacy `cursor-agent` CLI in sandboxed Ask mode by default. A saved alias that switches to the unified CLI uses the Grok Build protocol. No second provider is added for Cursor.
@@ -177,7 +177,7 @@ Preview a request that includes a file. Inspect the generated `prompt.md` for se
 counselors mkdir "Which comparison is wrong?" --context review.md --json
 ```
 
-In v0.6.1, `-f` with `--context` writes the combined prompt into a fresh run directory. File and stdin tools receive the same context. With v0.6.0, put the context in the file yourself and use `-f` alone. On both versions, using `-f` alone inside an existing output subdirectory can overwrite previous reports.
+Since v0.6.1, `-f` with `--context` writes the combined prompt into a fresh run directory. File and stdin tools receive the same context. With v0.6.0, put the context in the file yourself and use `-f` alone. Using `-f` alone inside an existing output subdirectory can overwrite previous reports.
 
 ## Multi-round reviews
 
@@ -195,16 +195,16 @@ counselors loop --preset bughunt "Check sorting and missing tests" --rounds 3 --
 ```
 
 - **Presets.** `bughunt`, `contracts`, `invariants`, `regression`, and `security` default to three rounds. `hotspots` defaults to four. All six request strict read-only dispatch by default. You can also pass a YAML file path to `--preset`. Start with the [bughunt definition](assets/presets/bughunt.yml). The fields `name` and `description` are required, while `defaultRounds` and `defaultReadOnly` are optional.
-- **Preparation.** In v0.6.1, presets and ordinary inline questions use the first eligible tool for discovery and prompt writing. Use `--discovery-tool` to choose another profile. Without a preset, `-f`, piped input, or `--no-inline-enhancement` skips those steps. Every loop adds review guidelines.
+- **Preparation.** Since v0.6.1, presets and ordinary inline questions use the first eligible tool for discovery and prompt writing. Use `--discovery-tool` to choose another profile. Without a preset, `-f`, piped input, or `--no-inline-enhancement` skips those steps. Every loop adds review guidelines.
 - **Stopping.** `--duration` is checked between rounds. The first round always starts, and an active round can exceed the duration. Set `--rounds` as well if you want a count limit. By default, the loop stops early when total words fall below 30% of the previous round. Set `--convergence-threshold 0` to disable this check.
 
-### Retries and round delays (v0.7.0)
+### Retries and round delays
 
 Retries are off by default. Each additional attempt can consume quota. Preview a run using a configured profile and the file from the quick start.
 
 ```bash
-node dist/cli.js run -t codex-gpt-6.2-sol -f review.md --retries 2 --retry-delay 2s --dry-run
-node dist/cli.js loop -t codex-gpt-6.2-sol -f review.md --rounds 3 --round-delay 30s --dry-run
+counselors run -t codex-gpt-6.2-sol -f review.md --retries 2 --retry-delay 2s --dry-run
+counselors loop -t codex-gpt-6.2-sol -f review.md --rounds 3 --round-delay 30s --dry-run
 ```
 
 - `run` and `loop` accept up to three retries per invocation, including loop preparation. Only the failed tool retries. A nonzero exit with empty stdout and a transient error such as HTTP 429 or 503 on stderr can trigger a retry. Timeouts, partial answers and recognized login, billing and quota errors stop retries.
@@ -285,8 +285,8 @@ Run trusted executables in a trusted directory. A read-only agent can still read
 **What strict mode covers**
 
 - Claude, Codex, and Gemini report enforced protection. Grok Build, OpenCode and Amp deep mode report best effort. Antigravity uses session settings and can downgrade when it finds broader or unreadable permission settings.
-- In v0.6.1, strict Amp profiles require a readable, regular settings file with a nonempty subset of the [bundled read-only tools](assets/amp-readonly-settings.json) and no other settings. Check `doctor` warnings. Custom profiles rely on the level you declare. Native local chat is marked enforced because it receives text.
-- In v0.6.1, strict mode filters dry runs and checks both loop preparation phases. An ineligible `--discovery-tool` stops the run. A preset cannot weaken your configured policy. You can still override it with `--read-only`.
+- Since v0.6.1, strict Amp profiles require a readable, regular settings file with a nonempty subset of the [bundled read-only tools](assets/amp-readonly-settings.json) and no other settings. Check `doctor` warnings. Custom profiles rely on the level you declare. Native local chat is marked enforced because it receives text.
+- Since v0.6.1, strict mode filters dry runs and checks both loop preparation phases. An ineligible `--discovery-tool` stops the run. A preset cannot weaken your configured policy. You can still override it with `--read-only`.
 - In v0.6.0, check the Amp settings file yourself. Dry runs show unfiltered tools and loop preparation skips eligibility checks. Use a trusted discovery profile or skip preparation with a non-preset file loop.
 - The [child process environment](src/core/executor.ts) can include several providers’ API keys, even for custom and local tools. Unset unrelated credentials. Exclude run directories from version control and redact reports before sharing them.
 
@@ -313,7 +313,7 @@ counselors upgrade --dry-run
 
 **Use a dedicated output directory.** Preview candidates before deleting anything. Cleanup uses the modification time of immediate subdirectories. The default age is one day.
 
-- In v0.6.1, cleanup recognizes a matching `.counselors-run` marker or a legacy run with a matching timestamped directory, `prompt.md`, and valid `run.json`. Incomplete legacy runs may need manual review. If a project changes the output directory, specify the intended path with `--output-dir` even with `--yes`.
+- Since v0.6.1, cleanup recognizes a matching `.counselors-run` marker or a legacy run with a matching timestamped directory, `prompt.md`, and valid `run.json`. Incomplete legacy runs may need manual review. If a project changes the output directory, specify the intended path with `--output-dir` even with `--yes`.
 - In v0.6.0, cleanup considers every old subdirectory. Check the project’s `outputDir` carefully.
 
 ```bash

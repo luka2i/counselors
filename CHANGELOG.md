@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 0.7.0 (unreleased)
+## 0.7.0
 
 ### Added
 
@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Skip retries for Grok Build weekly allowance and credit errors, even when the CLI also reports HTTP 429.
 - Report provider-specific failures during setup probes and loop preparation, including empty responses flagged by an adapter.
+
+### Maintenance
+
+- Update GitHub Actions and Biome. Keep Node.js 20 support by deferring scheduled major updates of Commander, cross-spawn and Vitest.
 
 ## 0.6.1
 
