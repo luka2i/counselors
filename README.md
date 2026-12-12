@@ -14,7 +14,7 @@
 
 This fork publishes its own [releases](https://github.com/luka2i/counselors/releases) and [changelog](CHANGELOG.md). The executable is still `counselors`.
 
-**Version note.** The v0.6.1 changes below apply to builds from this branch. Check `counselors --version` after installing a release.
+[Version 0.6.1](https://github.com/luka2i/counselors/releases/tag/v0.6.1) makes cleanup safer, applies strict read-only checks during loop preparation, and stops leftover processes on macOS and Linux.
 
 ## Install
 
@@ -31,16 +31,16 @@ counselors --version
 
 ### Standalone on macOS or Linux
 
-The installer supports arm64 and x64. It checks the binary against its release SHA-256 checksum. Download the [v0.6.0 installer](https://github.com/luka2i/counselors/blob/v0.6.0/install.sh) in a scratch directory and review it before running it.
+The installer supports arm64 and x64. It checks the binary against its release SHA-256 checksum. Download the [v0.6.1 installer](https://github.com/luka2i/counselors/blob/v0.6.1/install.sh) in a scratch directory and review it before running it.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/luka2i/counselors/v0.6.0/install.sh -o install-counselors.sh
+curl -fsSL https://raw.githubusercontent.com/luka2i/counselors/v0.6.1/install.sh -o install-counselors.sh
 ```
 
 The default destination is `~/.local/bin`. Set `INSTALL_DIR` to change it. Put that directory first on your `PATH` if you have another copy installed.
 
 ```bash
-COUNSELORS_VERSION=v0.6.0 bash install-counselors.sh
+COUNSELORS_VERSION=v0.6.1 bash install-counselors.sh
 export PATH="${INSTALL_DIR:-$HOME/.local/bin}:$PATH"
 counselors --version
 ```
