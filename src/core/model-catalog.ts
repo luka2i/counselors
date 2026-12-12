@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import stripAnsi from 'strip-ansi';
+import { sanitizeId } from '../constants.js';
 import type { ToolAdapter } from '../types.js';
 
 type Preset = ToolAdapter['models'][number];
@@ -7,14 +8,32 @@ type Preset = ToolAdapter['models'][number];
 export function parseModelCatalog(adapterId: string, output: string): Preset[] {
   const models = new Map<string, Preset>();
   for (const line of stripAnsi(output).split(/\r?\n/)) {
-    const match =
-      adapterId === 'grok'
-        ? /^\s*[-*]\s+([\w][\w./:-]*)(?:\s+\(default\))?\s*$/.exec(line)
-        : /^([\w][\w./:-]*)\t([^\t]+)$/.exec(line);
+    let match: RegExpExecArray | null;
+    switch (adapterId) {
+      case 'grok':
+        match = /^\s*[-*]\s+([\w][\w./:-]*)(?:\s+\(default\))?\s*$/.exec(line);
+        break;
+      case 'antigravity':
+        match = /^([\w][\w./:-]*)\t([^\t]+)$/.exec(line);
+        break;
+      case 'opencode':
+        match = /^([\w][\w.-]*\/[\w][\w./:+-]*)$/.exec(line.trim());
+        break;
+      case 'cursor':
+        match = /^(?:[-*]\s+)?([\w][\w./:+-]*)(?:\s+[-–—]\s+|\t+)(.+)$/.exec(
+          line.trim(),
+        );
+        break;
+      default:
+        continue;
+    }
     if (!match || match[1] === 'default') continue;
     const id = match[1];
     models.set(id, {
       id,
+      ...(sanitizeId(id) === id
+        ? {}
+        : { compoundId: `${adapterId}-${sanitizeId(id)}` }),
       name: match[2]?.trim() || id,
       extraFlags: ['--model', id],
     });
@@ -24,10 +43,15 @@ export function parseModelCatalog(adapterId: string, output: string): Preset[] {
 
 // Only run provider CLIs during explicit discovery, never during dispatch.
 export function setupModels(adapter: ToolAdapter, binary: string | null) {
-  if (!binary || (adapter.id !== 'grok' && adapter.id !== 'antigravity'))
-    return adapter.models;
+  const commands: Record<string, string[]> = {
+    grok: ['models'],
+    antigravity: ['models'],
+    opencode: ['models', '--pure'],
+    cursor: ['--list-models'],
+  };
+  if (!binary || !Object.hasOwn(commands, adapter.id)) return adapter.models;
   try {
-    const output = execFileSync(binary, ['models'], {
+    const output = execFileSync(binary, commands[adapter.id], {
       encoding: 'utf8',
       timeout: 8000,
       maxBuffer: 256 * 1024,

@@ -1,4 +1,4 @@
-import type { ExecResult, ToolReport } from '../types.js';
+import type { ExecResult, ToolAdapter, ToolReport } from '../types.js';
 
 export function countWords(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
@@ -7,6 +7,7 @@ export function countWords(text: string): number {
 export function buildToolReport(
   toolId: string,
   result: ExecResult,
+  adapter?: ToolAdapter,
 ): ToolReport {
   return {
     toolId,
@@ -22,5 +23,6 @@ export function buildToolReport(
     outputFile: '',
     stderrFile: '',
     error: result.exitCode !== 0 ? result.stderr.slice(0, 500) : undefined,
+    ...adapter?.parseResult?.(result),
   };
 }

@@ -23,3 +23,36 @@ it('keeps the exact Antigravity model ID and readable name', () => {
     },
   ]);
 });
+
+it('keeps nested OpenCode model IDs separate from profile names', () => {
+  const id = 'lm_studio/qwen/qwen3.6-27b';
+  expect(
+    parseModelCatalog(
+      'opencode',
+      [id, id, 'Error: offline', '--flag/value', 'provider/one two'].join('\n'),
+    ),
+  ).toEqual([
+    {
+      id,
+      compoundId: 'opencode-lm_studio_qwen_qwen3.6-27b',
+      name: id,
+      extraFlags: ['--model', id],
+    },
+  ]);
+});
+
+it('accepts Cursor model rows, skips banners and strips terminal colors', () => {
+  expect(
+    parseModelCatalog(
+      'cursor',
+      'Available models\n\x1b[32mcomposer-2.5\x1b[0m - Composer 2.5\nauto\tAuto\nError: Authentication required',
+    ),
+  ).toEqual([
+    {
+      id: 'composer-2.5',
+      name: 'Composer 2.5',
+      extraFlags: ['--model', 'composer-2.5'],
+    },
+    { id: 'auto', name: 'Auto', extraFlags: ['--model', 'auto'] },
+  ]);
+});

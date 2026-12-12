@@ -50,10 +50,11 @@ describe('retry timing', () => {
     expect(run.mock.calls).toEqual([[1000], [900], [700]]);
   });
 
-  it.each([
+  const retryHeaders = [
     'Retry-After: 2',
     'Retry-After: Thu, 01 Jan 1970 00:00:02 GMT',
-  ])('respects %s', async (header) => {
+  ];
+  it.each(retryHeaders)('respects %s', async (header) => {
     vi.setSystemTime(0);
     const run = vi
       .fn()
@@ -66,7 +67,7 @@ describe('retry timing', () => {
     expect((await done).attempts).toBe(2);
   });
 
-  it.each([
+  const nonRetryable = [
     { ...failed, stderr: '429\nRetry-After: 61' },
     { ...failed, stderr: '429\nRetry-After: 15' },
     { ...failed, stderr: '429 insufficient_quota' },
@@ -76,7 +77,8 @@ describe('retry timing', () => {
     { ...failed, exitCode: 0 },
     { ...failed, stdout: 'partial answer' },
     { ...failed, stderr: 'unknown error' },
-  ])('does not retry a permanent, ambiguous, or over-budget failure %#', async (result) => {
+  ];
+  it.each(nonRetryable)('skips retry for failure %#', async (result) => {
     const run = vi.fn().mockResolvedValue(result);
     const done = withRetries('test', 10_000, policy, run);
     await vi.runAllTimersAsync();

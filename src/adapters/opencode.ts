@@ -1,0 +1,57 @@
+import type {
+  ExecResult,
+  Invocation,
+  RunRequest,
+  ToolReport,
+} from '../types.js';
+import { ReviewAgent } from './review-agent.js';
+
+// Adapted from Mark Jaquith's OpenCode permission rules. No shell, edits,
+// network tools, subagents or automatic permission approvals.
+const permissions = JSON.stringify({
+  '*': 'deny',
+  read: { '*': 'allow', '*.env': 'deny', '*.env.*': 'deny' },
+  glob: 'allow',
+  grep: 'allow',
+  list: 'allow',
+  bash: 'deny',
+  edit: 'deny',
+  external_directory: 'deny',
+});
+
+export class OpenCodeAdapter extends ReviewAgent {
+  id = 'opencode';
+  displayName = 'OpenCode';
+  commands = ['opencode'];
+  protected readonly allowedFlags = ['--model', '-m', '--variant'];
+  installUrl = 'https://opencode.ai/docs/';
+
+  parseResult(result: ExecResult): Partial<ToolReport> {
+    const parsed = super.parseResult(result);
+    if (
+      parsed.status === 'error' &&
+      /unrecognized flag: --pure|unknown (?:argument|option): (?:--)?pure/i.test(
+        result.stderr,
+      )
+    ) {
+      return {
+        ...parsed,
+        error:
+          'This adapter requires OpenCode 1.x with --pure support. Check opencode run --help.',
+      };
+    }
+    return parsed;
+  }
+
+  buildInvocation(req: RunRequest): Invocation {
+    const flags = this.flags(req);
+    const restricted = req.readOnlyPolicy !== 'none' || !req.promptFilePath;
+    return {
+      cmd: req.binary ?? 'opencode',
+      args: ['run', '--pure', ...flags],
+      stdin: req.prompt,
+      cwd: req.cwd,
+      env: restricted ? { OPENCODE_PERMISSION: permissions } : undefined,
+    };
+  }
+}

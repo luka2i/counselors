@@ -111,19 +111,16 @@ Output ONLY the prompt text. Do not include any meta-commentary, markdown fences
     }
   }
 
-  onProgress?.({
-    toolId,
-    event: 'completed',
-    report: buildToolReport(toolId, result),
-  });
+  const report = buildToolReport(toolId, result, adapter);
+  onProgress?.({ toolId, event: 'completed', report });
 
   if (result.timedOut) {
     throw new Error(`Prompt writing timed out after ${timeout}s.`);
   }
 
-  if (result.exitCode !== 0) {
+  if (report.status === 'error') {
     throw new Error(
-      `Prompt writing failed (exit ${result.exitCode}): ${result.stderr.slice(0, 500)}`,
+      `Prompt writing failed (exit ${result.exitCode}): ${report.error || 'No response'}`,
     );
   }
 

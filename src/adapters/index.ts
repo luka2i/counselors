@@ -3,9 +3,11 @@ import { AmpAdapter } from './amp.js';
 import { AntigravityAdapter } from './antigravity.js';
 import { ClaudeAdapter } from './claude.js';
 import { CodexAdapter } from './codex.js';
+import { CursorAdapter } from './cursor.js';
 import { CustomAdapter } from './custom.js';
 import { GeminiAdapter } from './gemini.js';
 import { GrokAdapter } from './grok.js';
+import { OpenCodeAdapter } from './opencode.js';
 
 const builtInAdapters: Record<string, () => ToolAdapter> = {
   claude: () => new ClaudeAdapter(),
@@ -14,6 +16,8 @@ const builtInAdapters: Record<string, () => ToolAdapter> = {
   grok: () => new GrokAdapter(),
   amp: () => new AmpAdapter(),
   antigravity: () => new AntigravityAdapter(),
+  opencode: () => new OpenCodeAdapter(),
+  cursor: () => new CursorAdapter(),
 };
 
 export function getAdapter(id: string, config?: ToolConfig): ToolAdapter {

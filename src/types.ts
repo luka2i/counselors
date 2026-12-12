@@ -112,6 +112,7 @@ export interface ToolAdapter {
     compoundId?: string;
     extraFlags?: string[];
   }[];
+  validateRestrictedFlags?(flags: string[]): void;
   buildInvocation(req: RunRequest): Invocation;
   parseResult?(result: ExecResult): Partial<ToolReport>;
   /** Return the effective read-only level for a specific tool configuration.

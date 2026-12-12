@@ -7,7 +7,7 @@ export function registerModelsCommand(program: Command): void {
   program
     .command('models [provider]')
     .description(
-      'List selectable model presets, including live Grok and Antigravity catalogs',
+      'List selectable model presets, including installed CLI catalogs',
     )
     .option('--json', 'Print model IDs and flags as JSON')
     .action((provider: string | undefined, opts: { json?: boolean }) => {

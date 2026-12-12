@@ -97,11 +97,8 @@ Be concise. This output will be passed to another agent as context for a more de
     }
   }
 
-  onProgress?.({
-    toolId,
-    event: 'completed',
-    report: buildToolReport(toolId, result),
-  });
+  const report = buildToolReport(toolId, result, adapter);
+  onProgress?.({ toolId, event: 'completed', report });
 
   if (result.timedOut) {
     throw new Error(
@@ -109,9 +106,9 @@ Be concise. This output will be passed to another agent as context for a more de
     );
   }
 
-  if (result.exitCode !== 0) {
+  if (report.status === 'error') {
     throw new Error(
-      `Discovery failed (exit ${result.exitCode}): ${result.stderr.slice(0, 500)}`,
+      `Discovery failed (exit ${result.exitCode}): ${report.error || 'No response'}`,
     );
   }
 
