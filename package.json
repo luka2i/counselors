@@ -27,7 +27,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.3.14",
+    "@biomejs/biome": "2.6.10",
     "@types/cross-spawn": "^6.0.6",
     "@types/node": "^22.0.0",
     "tsup": "^8.0.0",

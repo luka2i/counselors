@@ -16,30 +16,33 @@ describe('CodexAdapter', () => {
     extraFlags: ['-m', 'gpt-5.3-codex', '-c', 'model_reasoning_effort=high'],
   };
 
-  it.each([
-    'ollama',
-    'lmstudio',
-  ])('dispatches %s with the requested local model and prompt text', (provider) => {
-    const flags = [
-      '--oss',
-      '--local-provider',
-      provider,
-      '-m',
-      'user/model:variant',
-    ];
-    const inv = adapter.buildInvocation({ ...baseRequest, extraFlags: flags });
-    expect(inv.args).toEqual([
-      'exec',
-      '--sandbox',
-      'read-only',
-      '-c',
-      'web_search=disabled',
-      '--skip-git-repo-check',
-      ...flags,
-      '-',
-    ]);
-    expect(inv.stdin).toBe(baseRequest.prompt);
-  });
+  it.each(['ollama', 'lmstudio'])(
+    'dispatches %s with the requested local model and prompt text',
+    (provider) => {
+      const flags = [
+        '--oss',
+        '--local-provider',
+        provider,
+        '-m',
+        'user/model:variant',
+      ];
+      const inv = adapter.buildInvocation({
+        ...baseRequest,
+        extraFlags: flags,
+      });
+      expect(inv.args).toEqual([
+        'exec',
+        '--sandbox',
+        'read-only',
+        '-c',
+        'web_search=disabled',
+        '--skip-git-repo-check',
+        ...flags,
+        '-',
+      ]);
+      expect(inv.stdin).toBe(baseRequest.prompt);
+    },
+  );
 
   it('has correct metadata', () => {
     expect(adapter.id).toBe('codex');

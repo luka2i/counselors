@@ -58,15 +58,18 @@ describe('Grok CLI', () => {
     [0, false, '   ', 'error'],
     [1, false, '', 'error'],
     [1, true, '', 'timeout'],
-  ] as const)('classifies exit %i, timeout %s, stdout %j as %s', (exitCode, timedOut, stdout, status) => {
-    expect(
-      adapter.parseResult?.({
-        exitCode,
-        timedOut,
-        stdout,
-        stderr: '',
-        durationMs: 1,
-      }).status,
-    ).toBe(status);
-  });
+  ] as const)(
+    'classifies exit %i, timeout %s, stdout %j as %s',
+    (exitCode, timedOut, stdout, status) => {
+      expect(
+        adapter.parseResult?.({
+          exitCode,
+          timedOut,
+          stdout,
+          stderr: '',
+          durationMs: 1,
+        }).status,
+      ).toBe(status);
+    },
+  );
 });

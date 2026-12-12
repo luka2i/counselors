@@ -134,25 +134,24 @@ describe('scanCleanupCandidates', () => {
     },
   );
 
-  it.each([
-    'directory',
-    'marker',
-    'age',
-  ])('refuses deletion after the %s changes', (changed) => {
-    const dir = resolveOutputDir(base, slug);
-    const { candidates } = scanCleanupCandidates(base, future());
-    expect(candidates).toHaveLength(1);
-    if (changed === 'directory') {
-      renameSync(dir, join(base, 'original'));
-      resolveOutputDir(base, slug);
-    } else if (changed === 'marker') {
-      writeFileSync(join(dir, RUN_MARKER), 'invalid');
-    } else {
-      utimesSync(dir, new Date(0), new Date(0));
-    }
-    const result = deleteCleanupCandidates(candidates);
-    expect(result.failed).toHaveLength(1);
-    expect(result.deleted).toHaveLength(0);
-    expect(existsSync(dir)).toBe(true);
-  });
+  it.each(['directory', 'marker', 'age'])(
+    'refuses deletion after the %s changes',
+    (changed) => {
+      const dir = resolveOutputDir(base, slug);
+      const { candidates } = scanCleanupCandidates(base, future());
+      expect(candidates).toHaveLength(1);
+      if (changed === 'directory') {
+        renameSync(dir, join(base, 'original'));
+        resolveOutputDir(base, slug);
+      } else if (changed === 'marker') {
+        writeFileSync(join(dir, RUN_MARKER), 'invalid');
+      } else {
+        utimesSync(dir, new Date(0), new Date(0));
+      }
+      const result = deleteCleanupCandidates(candidates);
+      expect(result.failed).toHaveLength(1);
+      expect(result.deleted).toHaveLength(0);
+      expect(existsSync(dir)).toBe(true);
+    },
+  );
 });
