@@ -6,11 +6,12 @@ import {
   constants,
   existsSync,
   lstatSync,
+  mkdirSync,
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -18,6 +19,7 @@ import { dirname, join, resolve } from 'node:path';
 import semver from 'semver';
 import { RELEASE_TARBALL, VERSION_TIMEOUT } from '../constants.js';
 import { findBinary, getBinaryVersion } from './discovery.js';
+import { diagnosticEnv } from './provider-env.js';
 
 export type InstallMethod =
   | 'homebrew'
@@ -322,7 +324,10 @@ export function detectInstallation(deps: UpgradeDeps = {}): InstallDetection {
     installedVersion = brewVersion;
   } else if (method === 'npm') {
     installedVersion = effectiveNpmVersion;
-  } else if (method === 'standalone' && binaryPath) {
+  } else if (
+    binaryPath &&
+    (method === 'standalone' || method === 'yarn' || method === 'pnpm')
+  ) {
     installedVersion = extractVersion(getBinaryVersion(binaryPath));
   }
 
@@ -370,28 +375,47 @@ export async function performUpgrade(
     };
   }
 
-  if (detection.method === 'npm') {
-    return runManagerUpgrade(runCommand, 'npm', detection.npmPath ?? 'npm', [
-      'install',
-      '-g',
-      RELEASE_TARBALL,
-    ]);
-  }
-
-  if (detection.method === 'pnpm') {
-    return runManagerUpgrade(runCommand, 'pnpm', detection.pnpmPath ?? 'pnpm', [
-      'add',
-      '-g',
-      RELEASE_TARBALL,
-    ]);
-  }
-
-  if (detection.method === 'yarn') {
-    return runManagerUpgrade(runCommand, 'yarn', detection.yarnPath ?? 'yarn', [
-      'global',
-      'add',
-      RELEASE_TARBALL,
-    ]);
+  const method = detection.method;
+  if (method === 'npm' || method === 'pnpm' || method === 'yarn') {
+    const current = detection.installedVersion;
+    if (!current || !semver.valid(current))
+      return {
+        ok: false,
+        method,
+        message: 'Cannot verify the installed version. Reinstall manually.',
+      };
+    try {
+      const { tag, latestVersion } = await latestStable(deps.fetchFn ?? fetch);
+      if (semver.gte(current, latestVersion))
+        return {
+          ok: true,
+          method,
+          message: `Kept ${current}. The latest stable version is ${tag}.`,
+        };
+      // Install the exact release we compared, even if latest changes.
+      const url = `https://github.com/luka2i/counselors/releases/download/${tag}/counselors.tgz`;
+      const args =
+        method === 'npm'
+          ? ['install', '-g']
+          : method === 'pnpm'
+            ? ['add', '-g']
+            : ['global', 'add'];
+      return runManagerUpgrade(
+        runCommand,
+        method,
+        detection[`${method}Path`] ?? method,
+        [...args, url],
+      );
+    } catch (e) {
+      return {
+        ok: false,
+        method,
+        message:
+          e instanceof Error
+            ? e.message
+            : 'Could not check the latest stable release.',
+      };
+    }
   }
 
   if (detection.method === 'standalone') {
@@ -455,22 +479,7 @@ export async function performUpgrade(
   };
 }
 
-export async function upgradeStandaloneBinary(
-  binaryPath: string,
-  installedVersion: string | null,
-  deps: UpgradeDeps = {},
-  opts: PerformUpgradeOptions = {},
-): Promise<StandaloneUpgradeResult> {
-  const fetchFn = deps.fetchFn ?? fetch;
-  const assetName = getStandaloneAssetName();
-  if (!assetName) {
-    throw new Error(
-      `Standalone upgrades are only supported on macOS and Linux x64/arm64. Current platform: ${process.platform}/${process.arch}.`,
-    );
-  }
-
-  const checksumAssetName = `${assetName}.sha256`;
-
+async function latestStable(fetchFn: typeof fetch) {
   const latestUrl =
     'https://api.github.com/repos/luka2i/counselors/releases/latest';
   const latestRes = await fetchFn(latestUrl, {
@@ -492,14 +501,36 @@ export async function upgradeStandaloneBinary(
   }
 
   const latestVersion = stripLeadingV(tag);
-  const current = installedVersion && stripLeadingV(installedVersion.trim());
   if (!/^v?\d+\.\d+\.\d+$/.test(tag) || !semver.valid(latestVersion))
     throw new Error(
       'Expected a stable semantic version from the latest release.',
     );
+  return { release, tag, latestVersion };
+}
+
+export async function upgradeStandaloneBinary(
+  binaryPath: string,
+  installedVersion: string | null,
+  deps: UpgradeDeps = {},
+  opts: PerformUpgradeOptions = {},
+): Promise<StandaloneUpgradeResult> {
+  const fetchFn = deps.fetchFn ?? fetch;
+  const assetName = getStandaloneAssetName();
+  if (!assetName) {
+    throw new Error(
+      `Standalone upgrades are only supported on macOS and Linux x64/arm64. Current platform: ${process.platform}/${process.arch}.`,
+    );
+  }
+
+  const checksumAssetName = `${assetName}.sha256`;
+
+  const targetPath = resolveStandaloneTargetPath(binaryPath);
+  const initial = lstatSync(targetPath, { bigint: true });
+  if (!initial.isFile()) throw new Error('Expected a standalone binary file.');
+  const { release, tag, latestVersion } = await latestStable(fetchFn);
+  const current = installedVersion && stripLeadingV(installedVersion.trim());
   if (!current || !semver.valid(current))
     throw new Error('Cannot verify the installed version. Reinstall manually.');
-  const targetPath = resolveStandaloneTargetPath(binaryPath);
   if (
     semver.eq(current, latestVersion) ||
     (!opts.allowDowngrade && semver.gt(current, latestVersion))
@@ -563,9 +594,6 @@ export async function upgradeStandaloneBinary(
     throw new Error('Downloaded binary was empty.');
   }
 
-  const tempPath = `${targetPath}.tmp-${Date.now()}`;
-  const backupPath = uniqueBackupPath(targetPath);
-
   const actualHash = sha256(bytes);
   if (!hashesEqual(actualHash, expectedHash)) {
     throw new Error(
@@ -573,40 +601,55 @@ export async function upgradeStandaloneBinary(
     );
   }
 
+  ensureWritable(dirname(targetPath));
+  // Exclusive, same-filesystem staging directory. A competing upgrade can
+  // neither share our backup nor install over a changed target.
+  const lock = `${targetPath}.upgrade-lock`;
   try {
-    ensureWritable(dirname(targetPath));
-
-    writeFileSync(tempPath, bytes, { mode: 0o755 });
+    mkdirSync(lock, { mode: 0o700 });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST')
+      throw new Error(
+        `Upgrade already in progress or interrupted. Check ${lock}.`,
+      );
+    throw e;
+  }
+  const tempPath = join(lock, 'new');
+  const backupPath = join(lock, 'previous');
+  try {
+    writeFileSync(tempPath, bytes, { mode: 0o755, flag: 'wx' });
     chmodSync(tempPath, 0o755);
-
-    // Move current binary out of the way first so we can roll back cleanly.
+    const unchanged = () => {
+      const now = lstatSync(targetPath, { bigint: true });
+      return (
+        resolveStandaloneTargetPath(binaryPath) === targetPath &&
+        now.dev === initial.dev &&
+        now.ino === initial.ino &&
+        now.ctimeNs === initial.ctimeNs &&
+        now.size === initial.size
+      );
+    };
+    if (
+      !unchanged() ||
+      extractVersion(getBinaryVersion(targetPath)) !== current ||
+      !unchanged()
+    )
+      throw new Error(
+        'Installed binary changed during upgrade. Run upgrade again.',
+      );
     renameSync(targetPath, backupPath);
-
     try {
       renameSync(tempPath, targetPath);
-      chmodSync(targetPath, 0o755);
       validateExecutable(targetPath, latestVersion);
-
-      // Upgrade successful; remove backup.
-      rmSync(backupPath, { force: true });
     } catch (e) {
-      // Roll back best-effort.
-      try {
-        if (existsSync(targetPath)) rmSync(targetPath, { force: true });
-      } catch {
-        // ignore
-      }
-      try {
-        if (existsSync(backupPath)) renameSync(backupPath, targetPath);
-      } catch {
-        // ignore
-      }
+      // Atomic restore. Preserve the backup for recovery if the rename fails.
+      renameSync(backupPath, targetPath);
       throw e;
     }
+    rmSync(backupPath);
   } finally {
-    if (existsSync(tempPath)) {
-      unlinkSync(tempPath);
-    }
+    rmSync(tempPath, { force: true });
+    if (!existsSync(backupPath)) rmdirSync(lock);
   }
 
   return {
@@ -828,12 +871,6 @@ function hashesEqual(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
-function uniqueBackupPath(targetPath: string): string {
-  const base = `${targetPath}.bak`;
-  if (!existsSync(base)) return base;
-  return `${base}.${Date.now()}`;
-}
-
 function ensureWritable(dir: string): void {
   try {
     accessSync(dir, constants.W_OK);
@@ -848,6 +885,7 @@ function ensureWritable(dir: string): void {
 function validateExecutable(path: string, expected: string): void {
   try {
     const reported = execFileSync(path, ['--version'], {
+      env: diagnosticEnv(),
       timeout: VERSION_TIMEOUT,
       stdio: ['pipe', 'pipe', 'pipe'],
       encoding: 'utf-8',

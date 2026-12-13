@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -86,6 +87,57 @@ describeStandalone('upgradeStandaloneBinary', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it.each(['replacement', 'running', 'prerelease', 'stale version'])(
+    'leaves the installed executable intact on %s',
+    async (scenario) => {
+      const dir = mkdtempSync(join(tmpdir(), 'counselors-upgrade-'));
+      const target = join(dir, 'test');
+      const script = (version: string) =>
+        Buffer.from(`#!/bin/sh\necho ${version}\n`);
+      const binaryBytes = script('0.8.0');
+      const name = assetName!;
+      const fetchAsset = makeFetch({
+        tag: scenario === 'prerelease' ? 'v0.9.0-rc.1' : 'v0.8.0',
+        name,
+        checksumText: `${sha256Hex(binaryBytes)}  ${name}\n`,
+        binaryBytes,
+      });
+      const lock = `${target}.upgrade-lock`;
+      try {
+        writeFileSync(
+          target,
+          script(scenario === 'stale version' ? '0.9.0' : '0.7.0'),
+          { mode: 0o755 },
+        );
+        if (scenario === 'running') mkdirSync(lock);
+        const fetchFn = async (url: string) => {
+          if (scenario === 'replacement' && url.endsWith(name))
+            writeFileSync(target, script('0.9.0'));
+          return fetchAsset(url);
+        };
+        await expect(
+          upgradeStandaloneBinary(target, '0.7.0', { fetchFn }),
+        ).rejects.toThrow(
+          scenario === 'running'
+            ? /in progress/
+            : scenario === 'prerelease'
+              ? /stable semantic/
+              : /changed during upgrade/,
+        );
+        expect(existsSync(lock)).toBe(scenario === 'running');
+        expect(readFileSync(target)).toEqual(
+          script(
+            ['replacement', 'stale version'].includes(scenario)
+              ? '0.9.0'
+              : '0.7.0',
+          ),
+        );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('downloads, verifies checksum, replaces binary, and removes backup on success', async () => {
     const name = assetName!;

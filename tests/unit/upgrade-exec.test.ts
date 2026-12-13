@@ -37,47 +37,33 @@ describe('performUpgrade', () => {
     expect(result.message).toContain('github.com/luka2i/counselors');
   });
 
-  it('runs npm install -g when method is npm', async () => {
-    const runCommand = vi.fn().mockReturnValue({ ok: true, exitCode: 0 });
-    const detection = makeDetection({ method: 'npm', npmPath: '/usr/bin/npm' });
-    const result = await performUpgrade(detection, {}, { runCommand });
-    expect(runCommand).toHaveBeenCalledWith('/usr/bin/npm', [
-      'install',
-      '-g',
-      'https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz',
-    ]);
-    expect(result.ok).toBe(true);
-  });
-
-  it('runs pnpm add -g when method is pnpm', async () => {
-    const runCommand = vi.fn().mockReturnValue({ ok: true, exitCode: 0 });
-    const detection = makeDetection({
-      method: 'pnpm',
-      pnpmPath: '/usr/bin/pnpm',
-    });
-    const result = await performUpgrade(detection, {}, { runCommand });
-    expect(runCommand).toHaveBeenCalledWith('/usr/bin/pnpm', [
-      'add',
-      '-g',
-      'https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz',
-    ]);
-    expect(result.ok).toBe(true);
-  });
-
-  it('runs yarn global add when method is yarn', async () => {
-    const runCommand = vi.fn().mockReturnValue({ ok: true, exitCode: 0 });
-    const detection = makeDetection({
-      method: 'yarn',
-      yarnPath: '/usr/bin/yarn',
-    });
-    const result = await performUpgrade(detection, {}, { runCommand });
-    expect(runCommand).toHaveBeenCalledWith('/usr/bin/yarn', [
-      'global',
-      'add',
-      'https://github.com/luka2i/counselors/releases/latest/download/counselors.tgz',
-    ]);
-    expect(result.ok).toBe(true);
-  });
+  it.each([
+    ['npm', ['install', '-g']],
+    ['pnpm', ['add', '-g']],
+    ['yarn', ['global', 'add']],
+  ] as const)(
+    'pins the checked release and refuses %s downgrades',
+    async (method, args) => {
+      const runCommand = vi.fn().mockReturnValue({ ok: true, exitCode: 0 });
+      const fetchFn = vi.fn(async () => Response.json({ tag_name: 'v0.8.0' }));
+      const detection = makeDetection({
+        method,
+        [`${method}Path`]: `/usr/bin/${method}`,
+        installedVersion: '0.9.0-dev.0',
+      });
+      const kept = await performUpgrade(detection, {}, { runCommand, fetchFn });
+      expect(kept.message).toContain('Kept 0.9.0-dev.0');
+      expect(runCommand).not.toHaveBeenCalled();
+      detection.installedVersion = '0.7.0';
+      expect(
+        (await performUpgrade(detection, {}, { runCommand, fetchFn })).ok,
+      ).toBe(true);
+      expect(runCommand).toHaveBeenCalledWith(`/usr/bin/${method}`, [
+        ...args,
+        'https://github.com/luka2i/counselors/releases/download/v0.8.0/counselors.tgz',
+      ]);
+    },
+  );
 
   it('refuses unsafe standalone upgrades without --force', async () => {
     const detection = makeDetection({
