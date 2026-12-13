@@ -11,7 +11,7 @@ const fakeAdapter: ToolAdapter = {
   models: [{ id: 'model-1', name: 'Model 1' }],
   buildInvocation: (req) => ({
     cmd: 'node',
-    args: ['-e', 'process.stdout.write(process.argv[1] || "")', 'OK'],
+    args: ['-e', 'console.log(" OK ")', 'placeholder'],
     cwd: req.cwd,
   }),
 };
@@ -36,7 +36,28 @@ describe('executeTest', () => {
     expect(result.toolId).toBe('test-adapter');
   });
 
-  it('reports passed when output contains OK', async () => {
+  it.each(['NOT OK', 'OK, but access denied', 'Reply with exactly: OK'])(
+    'rejects %s',
+    async (reply) => {
+      const result = await executeTest(
+        {
+          ...fakeAdapter,
+          buildInvocation: () => ({
+            cmd: process.execPath,
+            args: [
+              '-e',
+              `console.log(${JSON.stringify(reply)})`,
+              'placeholder',
+            ],
+            cwd: process.cwd(),
+          }),
+        },
+        fakeToolConfig,
+      );
+      expect(result.passed).toBe(false);
+    },
+  );
+  it('passes a standalone OK with whitespace', async () => {
     const result = await executeTest(fakeAdapter, fakeToolConfig);
     expect(result.passed).toBe(true);
     expect(result.error).toBeUndefined();
@@ -60,8 +81,8 @@ describe('executeTest', () => {
     };
 
     const result = await executeTest(catAdapter, fakeToolConfig);
-    expect(result.passed).toBe(true);
-    expect(result.output).toContain('OK');
+    expect(result.passed).toBe(false);
+    expect(result.output).toContain('Reply with exactly: OK');
   });
 
   it('replaces last arg for argument-based adapters', async () => {
@@ -81,7 +102,7 @@ describe('executeTest', () => {
     };
 
     const result = await executeTest(echoAdapter, fakeToolConfig);
-    expect(result.passed).toBe(true);
+    expect(result.passed).toBe(false);
     expect(result.output).toContain('Reply with exactly: OK');
   });
 
@@ -318,7 +339,7 @@ describe('executeTest', () => {
 
     const result = await executeTest(noOkAdapter, fakeToolConfig);
     expect(result.passed).toBe(false);
-    expect(result.error).toBe('Output did not contain "OK"');
+    expect(result.error).toBe('Expected exactly "OK"');
     expect(result.output).toContain('something else');
   });
 });

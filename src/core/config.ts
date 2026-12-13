@@ -1,7 +1,12 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
-import { CONFIG_FILE, CONFIG_FILE_MODE } from '../constants.js';
+import {
+  CONFIG_FILE,
+  CONFIG_FILE_MODE,
+  checkReportNames,
+  sanitizeId,
+} from '../constants.js';
 import {
   type Config,
   ConfigSchema,
@@ -127,11 +132,22 @@ export function saveConfig(config: Config, path?: string): void {
   });
 }
 
+// Permit repairing one legacy name even if other old profiles still conflict.
+function checkProfileName(config: Config, id: string, replacing: string) {
+  const name = sanitizeId(id).toLowerCase();
+  const collisions = Object.keys(config.tools).filter(
+    (existing) =>
+      existing !== replacing && sanitizeId(existing).toLowerCase() === name,
+  );
+  checkReportNames([id, ...collisions]);
+}
+
 export function addToolToConfig(
   config: Config,
   id: string,
   tool: ToolConfig,
 ): Config {
+  checkProfileName(config, id, id);
   return {
     ...config,
     tools: { ...config.tools, [id]: tool },
@@ -153,8 +169,8 @@ function updateRoles(
   for (const [name, roles] of Object.entries(config.councils)) {
     if (!Object.hasOwn(config.groups, name)) continue;
     const chair =
-      roles.chair === 'host'
-        ? 'host'
+      roles.chair === 'host' || roles.chair === 'none'
+        ? roles.chair
         : roles.chair
           ? rename(roles.chair)
           : undefined;
@@ -190,6 +206,7 @@ export function renameToolInConfig(
   newId: string,
 ): Config {
   const tools = { ...config.tools };
+  checkProfileName(config, newId, oldId);
   tools[newId] = tools[oldId];
   delete tools[oldId];
 
@@ -203,7 +220,7 @@ export function renameToolInConfig(
   if (
     ['host', 'none'].includes(newId) &&
     Object.values(config.councils ?? {}).some(
-      (r) => r.chair === oldId && oldId !== 'host',
+      (r) => r.chair === oldId && !['host', 'none'].includes(oldId),
     )
   )
     throw new Error(

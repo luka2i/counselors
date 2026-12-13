@@ -109,7 +109,7 @@ export function registerMakeDirCommand(program: Command): void {
 
         const slug = prompt.slug || generateSlug('prompt');
         const { outputDir, promptFilePath } = createOutputDir(
-          opts,
+          { ...opts, prepareOnly: true },
           slug,
           prompt.promptContent,
           cwd,

@@ -19,6 +19,8 @@ const builtInAdapters: Record<string, () => ToolAdapter> = {
 };
 
 export function getAdapter(id: string, config?: ToolConfig): ToolAdapter {
+  if (config?.custom || config?.adapter === 'custom')
+    return new CustomAdapter(id, config);
   if (Object.hasOwn(builtInAdapters, id)) {
     return builtInAdapters[id]();
   }
@@ -42,6 +44,10 @@ export function getBuiltInToolIds(): string[] {
   return Object.keys(builtInAdapters);
 }
 
+export function profileAdapter(id: string, config: ToolConfig): string {
+  return config.custom ? 'custom' : (config.adapter ?? id);
+}
+
 export function resolveAdapter(
   id: string,
   toolConfig: ToolConfig,
@@ -50,7 +56,7 @@ export function resolveAdapter(
   // tools named "cursor" and never create another profile during discovery.
   if (toolConfig.adapter === 'cursor' && !toolConfig.custom)
     return new GrokAdapter('cursor');
-  const baseId = toolConfig.adapter ?? id;
+  const baseId = profileAdapter(id, toolConfig);
   if (baseId === 'codex' && toolConfig.ollamaHost)
     return new CodexAdapter(toolConfig.ollamaHost);
   return isBuiltInTool(baseId)

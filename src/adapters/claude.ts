@@ -1,4 +1,5 @@
 import { sanitizePath } from '../constants.js';
+import { providerEnv } from '../core/provider-env.js';
 import type { Invocation, RunRequest } from '../types.js';
 import { BaseAdapter } from './base.js';
 
@@ -46,6 +47,7 @@ export class ClaudeAdapter extends BaseAdapter {
         args.push('--disable-slash-commands', '--no-session-persistence');
       return {
         cmd: req.binary ?? 'claude',
+        env: providerEnv('claude'),
         args,
         stdin: req.prompt,
         cwd: req.cwd,
@@ -63,6 +65,11 @@ export class ClaudeAdapter extends BaseAdapter {
 
     args.push(instruction);
 
-    return { cmd: req.binary ?? 'claude', args, cwd: req.cwd };
+    return {
+      cmd: req.binary ?? 'claude',
+      env: providerEnv('claude'),
+      args,
+      cwd: req.cwd,
+    };
   }
 }

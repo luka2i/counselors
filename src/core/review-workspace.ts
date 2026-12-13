@@ -54,6 +54,18 @@ function prepareReviewFiles(
   return promptFilePath;
 }
 
+// A second interrupt or a forced shutdown can skip promise finalizers.
+const active = new Set<string>();
+process.once('exit', () => {
+  for (const dir of active) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      warn('Could not remove a temporary review workspace.');
+    }
+  }
+});
+
 // Keep the output directory separate from the CLI's working directory.
 export async function withReviewWorkspace<T>(
   req: Omit<RunRequest, 'cwd' | 'promptFilePath'>,
@@ -61,6 +73,7 @@ export async function withReviewWorkspace<T>(
   run: (request: RunRequest) => Promise<T>,
 ) {
   const cwd = mkdtempSync(join(tmpdir(), 'counselors-review-'));
+  active.add(cwd);
   try {
     const promptFilePath = prepareReviewFiles(
       cwd,
@@ -72,6 +85,7 @@ export async function withReviewWorkspace<T>(
   } finally {
     try {
       rmSync(cwd, { recursive: true, force: true });
+      active.delete(cwd);
     } catch {
       warn('Could not remove a temporary review workspace.');
     }

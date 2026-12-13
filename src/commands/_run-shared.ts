@@ -1,7 +1,7 @@
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { isBuiltInTool, resolveAdapter } from '../adapters/index.js';
-import { RUN_MARKER } from '../constants.js';
+import { checkReportNames, RUN_MARKER } from '../constants.js';
 import {
   defaultToolIds,
   loadConfig,
@@ -32,7 +32,7 @@ export function expandDuplicateToolIds(
   config: Config,
 ): { toolIds: string[]; config: Config } {
   const used = new Set(Object.keys(config.tools));
-  const nextSuffix: Record<string, number> = {};
+  const nextSuffix: Record<string, number> = Object.create(null);
   let expandedTools: Config['tools'] | null = null;
 
   const expanded: string[] = [];
@@ -57,7 +57,8 @@ export function expandDuplicateToolIds(
     const baseConfig = config.tools[id];
     // Base tool existence is validated earlier; this is a defensive fallback.
     if (baseConfig) {
-      const needsAdapter = !baseConfig.adapter && isBuiltInTool(id);
+      const needsAdapter =
+        !baseConfig.custom && !baseConfig.adapter && isBuiltInTool(id);
       expandedTools[candidate] = needsAdapter
         ? { ...baseConfig, adapter: id }
         : baseConfig;
@@ -94,19 +95,27 @@ export async function resolveTools(
   const projectConfig = loadProjectConfig(cwd);
   let config = mergeConfigs(globalConfig, projectConfig);
 
-  const groupNames = opts.group
-    ? opts.group
-        .split(',')
-        .map((g) => g.trim())
-        .filter(Boolean)
-    : [];
-  const explicitSelection = Boolean(opts.tools || groupNames.length > 0);
+  const selection = (name: 'tools' | 'group') => {
+    const value = opts[name];
+    if (value === undefined) return [];
+    const items = value
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (!items.length)
+      throw new Error(`Empty --${name} selection. Specify at least one ID.`);
+    return items;
+  };
+  const groupNames = selection('group');
+  const explicitToolIds = selection('tools');
+  const explicitSelection =
+    opts.tools !== undefined || opts.group !== undefined;
 
   const groupToolIds: string[] = [];
   if (groupNames.length > 0) {
     for (const groupName of groupNames) {
       const ids = config.groups[groupName];
-      if (!ids) {
+      if (!Object.hasOwn(config.groups, groupName) || !ids) {
         error(
           `Group "${groupName}" is not configured. Run "counselors groups list".`,
         );
@@ -115,7 +124,7 @@ export async function resolveTools(
       }
 
       for (const id of ids) {
-        if (!config.tools[id]) {
+        if (!Object.hasOwn(config.tools, id)) {
           error(
             `Group "${groupName}" references tool "${id}", but it is not configured.`,
           );
@@ -128,19 +137,14 @@ export async function resolveTools(
     }
   }
 
-  const explicitToolIds = opts.tools
-    ? opts.tools
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean)
-    : [];
-
   let toolIds: string[];
   if (explicitSelection) {
     // Dedup tools that appear in both --group and --tools to avoid running twice.
     // Preserve intentional duplicates within --tools (handled by expandDuplicateToolIds).
     const groupSet = new Set(groupToolIds);
-    const dedupedExplicit = explicitToolIds.filter((id) => !groupSet.has(id));
+    const dedupedExplicit = explicitToolIds.filter(
+      (id) => !groupSet.delete(id),
+    );
     toolIds = [...groupToolIds, ...dedupedExplicit];
   } else {
     toolIds = defaultToolIds(config);
@@ -158,7 +162,7 @@ export async function resolveTools(
 
   // Validate all tools exist in config
   for (const id of toolIds) {
-    if (!config.tools[id]) {
+    if (!Object.hasOwn(config.tools, id)) {
       error(`Tool "${id}" not configured. Run "counselors tools add ${id}".`);
       process.exitCode = 1;
       return null;
@@ -192,6 +196,7 @@ export async function resolveTools(
   // Expand duplicates (e.g. --tools claude,claude,claude)
   const expanded = expandDuplicateToolIds(toolIds, config);
   toolIds = expanded.toolIds;
+  checkReportNames(toolIds);
   config = expanded.config;
 
   return { toolIds, config };
@@ -335,8 +340,16 @@ export interface OutputDirResult {
   promptFilePath: string;
 }
 
+function claimOutputDir(dir: string) {
+  writeFileSync(resolve(dir, '.counselors-claimed'), '', {
+    flag: 'wx',
+    mode: 0o600,
+  });
+}
+
 export function createOutputDir(
   opts: {
+    prepareOnly?: boolean;
     file?: string;
     outputDir?: string;
     context?: string;
@@ -370,12 +383,20 @@ export function createOutputDir(
       ) &&
       readFileSync(absFile, 'utf8') === promptContent
     ) {
-      return { outputDir: fileDir, promptFilePath: absFile };
+      try {
+        // Claim before dispatch. A second process may have seen the same empty
+        // directory. Leave this marker in place even after an interrupted run.
+        if (!opts.prepareOnly) claimOutputDir(fileDir);
+        return { outputDir: fileDir, promptFilePath: absFile };
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      }
     }
   }
 
   const outputDir = resolveOutputDir(baseDir, slug);
   const promptFilePath = resolve(outputDir, 'prompt.md');
+  if (!opts.prepareOnly) claimOutputDir(outputDir);
   safeWriteFile(promptFilePath, promptContent);
   return { outputDir, promptFilePath };
 }

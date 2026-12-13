@@ -125,6 +125,10 @@ export class TerminalReporter implements Reporter {
   }
 
   executionFinished(): void {
+    if (this.phaseSpinner) {
+      this.stopPhaseSpinner();
+      return;
+    }
     this.executionActive = false;
     if (this.timer) {
       clearInterval(this.timer);
@@ -194,6 +198,7 @@ export class TerminalReporter implements Reporter {
       this.phaseFrame++;
       this.renderPhase();
     }, TICK_INTERVAL);
+    this.phaseSpinner.unref();
   }
 
   private stopPhaseSpinner(): void {

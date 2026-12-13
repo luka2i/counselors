@@ -81,6 +81,26 @@ export function sanitizeId(id: string): string {
 /** Regex for validating tool names (letters, numbers, dots, hyphens, underscores). */
 export const SAFE_ID_RE = /^[a-zA-Z0-9._-]+$/;
 
+// These files belong to the run itself, irrespective of filesystem case rules.
+export function checkReportNames(ids: string[]): void {
+  const names = new Set([
+    'prompt',
+    'summary',
+    'round-notes',
+    'final-notes',
+    '.',
+    '..',
+  ]);
+  for (const id of ids) {
+    const name = sanitizeId(id).toLowerCase();
+    if (!name || names.has(name))
+      throw new Error(
+        `Profile "${id}" would collide with another output filename. Rename the profile.`,
+      );
+    names.add(name);
+  }
+}
+
 /** Strip control characters from a path to prevent prompt injection.
  *  Preserves tab (0x09) but removes 0x00-0x08 and 0x0A-0x1F. */
 export function sanitizePath(p: string): string {

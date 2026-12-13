@@ -14,6 +14,7 @@ import {
   runCouncil,
   savedAnswers,
 } from '../core/council-run.js';
+import { findBinary } from '../core/discovery.js';
 import {
   type MinimalOptions,
   minimalFlags,
@@ -106,13 +107,6 @@ async function council(promptArg: string | undefined, opts: Options) {
   if (members.length < minimum || members.length > 12)
     throw new Error(`Select ${minimum}–12 distinct profiles.`);
   const names = members.map((x) => x.toLowerCase());
-  if (
-    new Set(names).size !== names.length ||
-    names.some((id) => ['prompt', 'summary', '.', '..'].includes(id))
-  )
-    throw new Error(
-      'Council output filenames would collide. Rename the affected profiles.',
-    );
   if (opts.judge && members.includes(opts.judge)) {
     process.stderr.write(
       '  The single judge is also an author and will score its own answer.\n',
@@ -157,6 +151,13 @@ async function council(promptArg: string | undefined, opts: Options) {
       const tool = resolved.config.tools[id];
       resolveAdapter(id, tool).validateRestrictedFlags?.(tool.extraFlags ?? []);
     }
+  }
+  if (chair && chair !== 'host' && !members.includes(chair)) {
+    const tool = resolved.config.tools[chair];
+    const binary = findBinary(tool.binary);
+    if (!binary)
+      throw new Error(`Chair "${chair}" executable not found. No calls made.`);
+    resolved.config.tools[chair] = { ...tool, binary: resolve(binary) };
   }
   const { minimal, config } = prepareMinimal(
     resolved.config,

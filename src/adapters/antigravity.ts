@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { sanitizePath } from '../constants.js';
+import { providerEnv } from '../core/provider-env.js';
 import type {
   ExecResult,
   Invocation,
@@ -120,7 +121,12 @@ export class AntigravityAdapter extends BaseAdapter {
     if (isolated) args.push('--disable-slash-commands');
     args.push('-p', instruction);
 
-    return { cmd: req.binary ?? 'agy', args, cwd: req.cwd };
+    return {
+      cmd: req.binary ?? 'agy',
+      env: providerEnv('antigravity'),
+      args,
+      cwd: req.cwd,
+    };
   }
 
   parseResult(result: ExecResult): Partial<ToolReport> {

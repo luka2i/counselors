@@ -39,6 +39,8 @@ function configure(failure = '', tied = false) {
         else process.exitCode=1;
       }else if(stage==='answer' && text==='Padded answer' && ${i}===3){
         console.log('choice 3'+' '.repeat(8400)+'final condition');
+      }else if(stage==='answer' && text==='Uneven answers' && ${i}===3){
+        console.log('choice 3'+'x'.repeat(3192));
       }else if(stage==='answer')console.log('choice ${i} @private.txt');
       else if(stage==='synthesis')console.log('Final judgment');
       else {
@@ -234,6 +236,55 @@ describe('council CLI without inference services', () => {
     expect(Buffer.byteLength(prompt)).toBe(h.handoff.context.usedBytes);
   });
 
+  it('uses short answers to fit a complete longer answer on every ballot', () => {
+    const r = run('Uneven answers', '--chair', 'reviewer', '--max-calls', '9');
+    expect(r.consensus).toBe(ids[3]);
+    expect(r.launchedCalls).toBe(8);
+    const votes = calls().filter((c) => c.stage === 'vote' && c.i !== 3);
+    expect(votes).toHaveLength(3);
+    for (const vote of votes) {
+      expect(vote.text).toContain(`choice 3${'x'.repeat(3192)}`);
+      expect(Buffer.byteLength(vote.text)).toBeLessThanOrEqual(
+        r.plan.budgetBytes,
+      );
+    }
+  });
+
+  it('keeps a disabled chair disabled when renaming a profile named none', () => {
+    const file = join(cwd, 'counselors', 'config.json');
+    const cfg = JSON.parse(readFileSync(file, 'utf8'));
+    cfg.councils = { top: { chair: 'none' } };
+    cfg.tools.none = cfg.tools.reviewer;
+    writeFileSync(file, JSON.stringify(cfg));
+    expect(command('tools', 'rename', 'none', 'editor').status).toBe(0);
+    expect(JSON.parse(readFileSync(file, 'utf8')).councils.top.chair).toBe(
+      'none',
+    );
+    expect(run().plan.totalCalls).toBe(8);
+    expect(run('Question', '--max-calls', '8').launchedCalls).toBe(8);
+  });
+
+  it('checks saved roles and an outside chair before any prompt', () => {
+    const file = join(cwd, 'counselors', 'config.json');
+    const cfg = JSON.parse(readFileSync(file, 'utf8'));
+    cfg.councils = { top: { chair: 'reviewer' } };
+    cfg.tools.reviewer.binary = join(cwd, 'absent');
+    writeFileSync(file, JSON.stringify(cfg));
+    const doctor = () => command('doctor', '--group', 'top');
+    const check = doctor();
+    expect(check.status).toBe(1);
+    expect(check.stdout + check.stderr).toContain('reviewer');
+    expect(call('-g', 'top', '--max-calls', '9', 'Question').status).toBe(1);
+    expect(run('--chair', 'host').plan.totalCalls).toBe(8);
+    cfg.councils.top = { chair: 'host', answerOnly: ['missing'] };
+    writeFileSync(file, JSON.stringify(cfg));
+    expect(doctor().status).toBe(1);
+    cfg.councils.top = { chair: 'none' };
+    writeFileSync(file, JSON.stringify(cfg));
+    expect(doctor().status).toBe(0);
+    expect(existsSync(log)).toBe(false);
+  });
+
   it('lets unanimous voters skip the chair when spare space fits the whole question', () => {
     const question = 'Q'.repeat(4000);
     const r = run(question, '--chair', 'host', '--max-calls', '8');
@@ -289,6 +340,15 @@ describe('council CLI without inference services', () => {
     expect(run(...args).status).toBe('success');
     expect(calls().at(-1)!.text).toContain('New question');
     expect(calls().at(-1)!.text).not.toContain('Stale question');
+    const first = manifest.tools[0];
+    expect(first.outputSha256).toMatch(/^[a-f0-9]{64}$/);
+    const original = readFileSync(first.outputFile, 'utf8');
+    writeFileSync(first.outputFile, `${original}\n`);
+    const changed = call('-g', 'top', ...args);
+    expect(changed.status).toBe(1);
+    expect(changed.stderr).toContain('has changed');
+    expect(calls()).toHaveLength(5);
+    writeFileSync(first.outputFile, original);
     writeFileSync(join(dir, 'prompt.md'), 'Changed question');
     const blocked = call('-g', 'top', ...args);
     expect(blocked.status).toBe(1);
@@ -302,6 +362,7 @@ describe('council CLI without inference services', () => {
     const data = JSON.parse(readFileSync(file, 'utf8'));
     expect(data.promptSha256).toMatch(/^[a-f0-9]{64}$/);
     delete data.promptSha256;
+    for (const tool of data.tools) delete tool.outputSha256;
     data.promptSource = 'file';
     data.prompt = 'file:other.md';
     data.slug = '1797115000-unrelated';

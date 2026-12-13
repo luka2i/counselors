@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Command } from 'commander';
-import { resolveAdapter } from '../adapters/index.js';
+import { profileAdapter, resolveAdapter } from '../adapters/index.js';
 import {
   AMP_DEEP_SETTINGS_FILE,
   AMP_SETTINGS_FILE,
@@ -10,6 +10,7 @@ import {
 import { hasReadOnlyAmpSettings } from '../core/amp-utils.js';
 import { createMinimalProbe } from '../core/cli-compatibility.js';
 import { loadConfig } from '../core/config.js';
+import { councilRoles } from '../core/council-roles.js';
 import {
   findBinary,
   getBinaryVersion,
@@ -83,6 +84,26 @@ export function registerDoctorCommand(program: Command): void {
             Object.hasOwn(config.tools, id),
           )
         : Object.keys(config.tools);
+      for (const [name, roles] of Object.entries(config.councils ?? {})) {
+        if (scoped && name !== group) continue;
+        const label = `group "${name}": council`;
+        try {
+          const { chair } = councilRoles(config, groups[name] ?? [], {}, roles);
+          if (chair && chair !== 'host' && !toolIds.includes(chair))
+            toolIds.push(chair);
+          checks.push({
+            name: label,
+            status: 'pass',
+            message: `Chair: ${chair ?? 'none'}`,
+          });
+        } catch (e) {
+          checks.push({
+            name: label,
+            status: 'fail',
+            message: e instanceof Error ? e.message : 'Invalid council roles.',
+          });
+        }
+      }
       const checkModel = createModelCheck();
       const versions = new Map<string, string | null>();
       if (!scoped && toolIds.length === 0) {
@@ -115,12 +136,14 @@ export function registerDoctorCommand(program: Command): void {
         }
 
         // Version check
-        if (!versions.has(binaryPath))
-          versions.set(binaryPath, getBinaryVersion(binaryPath));
-        const version = versions.get(binaryPath) ?? null;
+        const provider = profileAdapter(id, toolConfig);
+        const key = JSON.stringify([binaryPath, provider]);
+        if (!versions.has(key))
+          versions.set(key, getBinaryVersion(binaryPath, provider));
+        const version = versions.get(key) ?? null;
         const adapter = resolveAdapter(id, toolConfig);
         const protocol =
-          adapter.id === 'grok'
+          provider !== 'custom' && adapter.id === 'grok'
             ? grokProtocol(binaryPath, version, toolConfig.adapter === 'cursor')
             : 'standard';
         if (!protocol) {
@@ -194,7 +217,7 @@ export function registerDoctorCommand(program: Command): void {
 
       // Check amp settings files if any amp-based tool is configured
       const hasAmp = toolIds.some(
-        (id) => (config.tools[id].adapter ?? id) === 'amp',
+        (id) => profileAdapter(id, config.tools[id]) === 'amp',
       );
       if (hasAmp) {
         if (hasReadOnlyAmpSettings()) {

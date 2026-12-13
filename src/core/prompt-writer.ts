@@ -126,5 +126,8 @@ Output ONLY the prompt text. Do not include any meta-commentary, markdown fences
     );
   }
 
-  return { generatedPrompt: result.stdout.trim() };
+  const generatedPrompt = result.stdout.trim();
+  if (!generatedPrompt)
+    throw new Error('Prompt writing returned empty output.');
+  return { generatedPrompt };
 }

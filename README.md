@@ -285,6 +285,7 @@ counselors loop --preset bughunt "Check sorting and missing tests" --rounds 3 --
 - **Presets.** `bughunt`, `contracts`, `invariants`, `regression`, and `security` default to three rounds. `hotspots` defaults to four. All six request strict read-only dispatch by default. You can also pass a YAML file path to `--preset`. Start with the [bughunt definition](assets/presets/bughunt.yml). The fields `name` and `description` are required, while `defaultRounds` and `defaultReadOnly` are optional.
 - **Preparation.** Since v0.6.1, presets and ordinary inline questions use the first eligible tool for discovery and prompt writing. Use `--discovery-tool` to choose another profile. Without a preset, `-f`, piped input, or `--no-inline-enhancement` skips those steps. Ordinary loops add review guidelines. [Minimal mode](#minimal-mode) skips both preparation steps and those guidelines.
 - **Stopping.** `--duration` is checked between rounds. The first round always starts, and an active round can exceed the duration. Set `--rounds` as well if you want a count limit. By default, the loop stops early when total words fall below 30% of the previous round. Set `--convergence-threshold 0` to disable this check.
+- **0.9.0 preview.** Empty discovery or prompt-writing output stops preparation before reviewers start. Convergence requires two complete rounds with the same profiles and nonempty replies. A missing, failed or empty reply ends the loop with `outcome: "incomplete"` in `run.json` and skips the final comparison. Inspect `outcome` and each report even when the command exits successfully.
 
 ### Retries and round delays
 
@@ -340,7 +341,7 @@ node dist/cli.js council --group review -f review.md --synthesize codex-gpt-6.2-
 
 **Review the recipients before approving.** Each judge gets the question and excerpts of the answers it scores. Hosted recipients can receive local answers and private code. Adding `--max-calls 9` to the third example authorizes up to nine prompt-bearing CLI launches. An insufficient budget stops the plan before sending any prompts. `--dry-run` always wins. `launchedCalls` counts processes that start, including ones that later fail. Local version, help and feature checks are excluded. Council skips separate Amp usage queries. Provider-side tools, reasoning, internal retries and token usage vary by CLI.
 
-To avoid repeating a completed review, give `--from` the directory containing `run.json`, `prompt.md` and the successful `<profile>.md` files. Select the same authors explicitly. New single-round runs record `promptSha256` in `run.json`. A changed question or an ambiguous legacy file prompt stops reuse before voting. The checksum detects accidental changes. Use only trusted run directories.
+To avoid repeating a completed review, give `--from` the directory containing `run.json`, `prompt.md` and the successful `<profile>.md` files. Select the same authors explicitly. New single-round runs record `promptSha256` and each successful report’s `outputSha256` in `run.json`. A changed question or answer, even a trailing newline, stops reuse before voting. Restore the original files or start a new run. Ambiguous legacy file prompts are rejected. A legacy run without answer checksums shows a warning. Verify those answers yourself. These hashes detect accidental changes only, so use trusted run directories.
 
 For example, set `RUN_DIR` to a single-round output directory and use a verified [local profile](#local-models) for a single combined review. This preview makes zero calls. Append `--max-calls 1` to launch it.
 
@@ -377,7 +378,7 @@ Saved roles apply only to `council` with that single group. Explicit flags overr
 - Each voter returns four integer scores from 0 to 10 and a short reason per answer. The default weights are `--weights 40,25,20,15` for correctness, completeness, reasoning and usefulness. Counselors ranks by weighted mean out of 100, then the fraction of eligible reviews that awarded first place. Tied favorites split a vote. Exact ties share a rank.
 - With a chair, a unique winner can bypass the final review when every voter who saw it placed it first without a tie. This requires at least two such voters, a complete ballot set and no clipped questions or answers. Counselors copies the winning text into `synthesis.md` and records `consensus` in `council.json`.
 - `summary.md` lists the results and evidence. `council.json` and `--json` reveal ballot mappings to the operator. Keep them private. Writing style, signatures and the question itself can still identify an author.
-- A missing answer or invalid ballot stops the vote without retries or a winner. If the final writer fails, the ranking survives. Check the exit code and `status` before consuming a final answer.
+- A missing answer or invalid ballot stops the vote without retries or a winner. Counselors saves `launchedCalls` at each process start so interrupted runs retain their count. If the final writer fails, the ranking survives. Check the exit code and `status` before consuming a final answer.
 
 ### What reaches the provider?
 
@@ -385,11 +386,11 @@ Counselors launches a separate CLI process for each request. It does not forward
 
 `council` skips the normal inline review template. Each invocation gets a fresh temporary working directory and the adapter's restricted comparison settings. Include the relevant facts or code in your question. Global settings and custom wrappers can still affect the request. For a repository review, run `run` first and use `--from` to vote on the results.
 
-Each serialized ballot or final writer prompt fits within the smaller of `maxContextKb` and 8 KiB. The minimum setting is 2 KiB. Short answers leave more room for the question. Peer ballots share the same question excerpt. The question and each answer may still be clipped for review. Check `context` in `council.json`. The original author prompts are sent in full. These byte limits cannot enforce a token budget.
+Each serialized ballot or final writer prompt fits within the smaller of `maxContextKb` and 8 KiB. The minimum setting is 2 KiB. Short answers leave more room for longer answers and the question. Each voter sees the same excerpt for a given author and the same question excerpt. The question and each answer may still be clipped for review. Check `context` in `council.json`. The original author prompts are sent in full. These byte limits cannot enforce a token budget.
 
 ## Results and automation
 
-By default, each run gets a timestamped directory under `./agents/counselors/`. Use `--output-dir` to choose a dedicated base directory.
+By default, each run gets a timestamped directory under `./agents/counselors/`. Use `--output-dir` to choose a dedicated base directory. In the 0.9.0 preview, only one invocation can claim a fresh `prompt.md` directory. Concurrent or later invocations get separate directories.
 
 | File | What to check |
 | --- | --- |
@@ -418,8 +419,9 @@ To limit parallelism for one project, save this as `.counselors.json` in the dir
 
 Project files can override defaults, including the output directory. They cannot define tools or groups or weaken the global read-only setting.
 
+- In the 0.9.0 preview, avoid `prompt`, `summary`, `round-notes` and `final-notes` as profile names. Profile filenames must be distinct after sanitization, ignoring case. Use `tools rename` to repair existing names.
 - Set `"optIn": true` on a global profile to exclude it from implicit selection in `run`, `loop`, and `tools test`. You can still select it explicitly or through a group.
-- Without `--tools` or `--group`, an interactive terminal offers a picker when multiple profiles qualify. For scripts, select IDs explicitly. Repeating an ID within `--tools` requests multiple independent answers.
+- Without `--tools` or `--group`, an interactive terminal offers a picker when multiple profiles qualify. For scripts, select IDs explicitly. Repeating an ID within `--tools` requests multiple independent answers. In the 0.9.0 preview, a group absorbs the first occurrence of an overlapping ID. Additional repetitions still run in `run` and `loop`. Peer councils require distinct members. Empty selectors stop the command.
 
 ### Command reference
 
@@ -466,7 +468,14 @@ Run trusted executables in a trusted directory. A read-only agent can still read
 - Since v0.6.1, strict Amp profiles require a readable, regular settings file with a nonempty subset of the [bundled read-only tools](assets/amp-readonly-settings.json) and no other settings. Check `doctor` warnings. Custom profiles rely on the level you declare. Native local chat is marked enforced because it receives text.
 - Since v0.6.1, strict mode filters dry runs and checks both loop preparation phases. An ineligible `--discovery-tool` stops the run. A preset cannot weaken your configured policy. You can still override it with `--read-only`.
 - In v0.6.0, check the Amp settings file yourself. Dry runs show unfiltered tools and loop preparation skips eligibility checks. Use a trusted discovery profile or skip preparation with a non-preset file loop.
-- The [child process environment](src/core/executor.ts) can include several providers’ API keys, even for custom and local tools. Unset unrelated credentials. Exclude run directories from version control and redact reports before sharing them.
+- In the 0.9.0 preview, `council` always applies at least best-effort restrictions and respects a stricter configured policy. It stops if a required profile is ineligible. `doctor --group <name>` checks saved roles and includes an outside chair. The council checks the outside chair executable before sending prompts.
+- Through v0.8.0, child processes can inherit keys for several providers. Unset unrelated credentials. Exclude run directories from version control and redact reports before sharing them.
+
+**Account settings in the 0.9.0 preview**
+
+Counselors scopes provider keys to the selected adapter. Codex and Claude use `CODEX_HOME` and `CLAUDE_CONFIG_DIR` respectively across discovery, compatibility checks and execution. Version and help checks omit API keys. OpenCode uses the configured model prefix for OpenAI, Anthropic or Google keys. For other providers, configure authentication in OpenCode.
+
+Custom profiles receive no provider keys by default. To forward a specific variable to a trusted wrapper, add `"passEnv": ["OPENAI_API_KEY"]` to that profile in your global `config.json`. Use only names from the [account variable list](src/core/provider-env.ts). Keep the values in your environment. A CLI can still read files and saved logins accessible to your user. The `tools test` probe requires a successful exit and a response of exactly `OK` after trimming whitespace.
 
 ## Troubleshooting
 
@@ -488,6 +497,8 @@ Inspect the installed version and preview an upgrade. To apply an update, repeat
 counselors upgrade --check
 counselors upgrade --dry-run
 ```
+
+The 0.9.0 preview standalone updater keeps newer builds by default and verifies the new binary’s version before deleting its backup. To switch a newer standalone build to the latest stable release, explicitly use `upgrade --allow-downgrade`. The separate `--force` option only overrides the install location check.
 
 **Use a dedicated output directory.** Preview candidates before deleting anything. Cleanup uses the modification time of immediate subdirectories. The default age is one day.
 

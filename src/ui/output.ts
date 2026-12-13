@@ -193,9 +193,13 @@ function formatReviews(manifest: RunManifest): string {
 }
 
 function formatMultiRoundSummary(manifest: RunManifest): string {
+  const status =
+    manifest.outcome === 'incomplete' || manifest.outcome === 'aborted'
+      ? manifest.outcome
+      : 'complete';
   const lines: string[] = [
     '',
-    `Run complete: ${manifest.slug}`,
+    `Run ${status}: ${manifest.slug}`,
     `  ${manifest.totalRounds} round(s)${manifest.durationMs ? ` in ${(manifest.durationMs / 1000).toFixed(1)}s` : ''}${manifest.preset ? ` (preset: ${manifest.preset})` : ''}`,
     '',
   ];

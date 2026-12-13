@@ -35,7 +35,7 @@ export interface LoopOptions {
 
 export interface LoopResult {
   rounds: RoundManifest[];
-  outcome: 'completed' | 'aborted' | 'converged';
+  outcome: 'completed' | 'aborted' | 'converged' | 'incomplete';
 }
 
 const MAX_PRIOR_REPORT_REFS = 8;
@@ -191,19 +191,27 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       completedRounds.push(roundManifest);
       onRoundComplete?.(round, roundManifest);
 
-      // Convergence detection: compare word count of this round vs previous
-      if (completedRounds.length >= 2) {
-        const prevWords = totalWordCount(
-          completedRounds[completedRounds.length - 2],
-        );
-        const curWords = totalWordCount(roundManifest);
-        if (prevWords > 0) {
-          const ratio = curWords / prevWords;
-          if (ratio < convergenceThreshold) {
-            outcome = 'converged';
-            onConvergence?.(round, ratio);
-            break;
-          }
+      if (aborted) break;
+      // A failed round provides no evidence of convergence. Stop before
+      // spending more calls on a task with incomplete prior responses.
+      if (
+        reports.length !== toolIds.length ||
+        reports.some((r) => r.status !== 'success' || !r.wordCount)
+      ) {
+        outcome = 'incomplete';
+        break;
+      }
+      const previous = completedRounds.at(-2);
+      if (
+        previous?.tools.every(({ toolId }) =>
+          reports.some((r) => r.toolId === toolId),
+        )
+      ) {
+        const ratio = totalWordCount(roundManifest) / totalWordCount(previous);
+        if (ratio < convergenceThreshold) {
+          outcome = 'converged';
+          onConvergence?.(round, ratio);
+          break;
         }
       }
     }

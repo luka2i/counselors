@@ -1,5 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { delimiter, dirname, isAbsolute, normalize, parse } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import crossSpawn from 'cross-spawn';
 import stripAnsi from 'strip-ansi';
 import { computeAmpCost, parseAmpUsage } from '../adapters/amp.js';
@@ -14,11 +15,12 @@ import type {
 } from '../types.js';
 import { debug } from '../ui/logger.js';
 import { killProcessGroup } from './process-group.js';
+import { diagnosticEnv, providerEnv } from './provider-env.js';
 import { shutdown } from './timing.js';
 
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024; // 10MB
 
-const EXIT_DELAY_MS = 2000;
+const EXIT_DELAY_MS = 3000;
 
 const activeChildren = new Set<ChildProcess>();
 
@@ -38,13 +40,18 @@ function requestShutdown(): void {
   // Loop mode can cancel the auto-exit to finish writing its manifests.
   // Escalate only for children that were active when interrupted.
   const interrupted = [...activeChildren];
-  const escalation = setTimeout(() => {
-    for (const child of interrupted) {
-      if (activeChildren.has(child)) killProcessGroup(child, 'SIGKILL');
-    }
-  }, KILL_GRACE_PERIOD);
+  const escalation = setTimeout(
+    () => {
+      for (const child of interrupted) {
+        if (activeChildren.has(child)) killProcessGroup(child, 'SIGKILL');
+      }
+    },
+    Math.min(KILL_GRACE_PERIOD, 1000),
+  );
   escalation.unref();
+  // After escalation leave time for close callbacks, workspace cleanup and manifests.
   sigintExitTimer = setTimeout(() => process.exit(1), EXIT_DELAY_MS);
+  sigintExitTimer.unref();
 }
 
 process.on('SIGINT', requestShutdown);
@@ -76,39 +83,12 @@ const ENV_DENYLIST = new Set([
 ]);
 
 const ENV_ALLOWLIST = [
-  'PATH',
-  'HOME',
-  'USER',
   'TERM',
-  'LANG',
   'SHELL',
-  'TMPDIR',
-  'TEMP',
-  'TMP',
-  'XDG_CONFIG_HOME',
-  'XDG_DATA_HOME',
-  // Windows system environment (needed for .cmd resolution and child tools)
-  'PATHEXT',
-  'SystemRoot',
-  'WINDIR',
-  'ComSpec',
-  'USERPROFILE',
-  'APPDATA',
-  'LOCALAPPDATA',
   // Node version managers
   'NVM_BIN',
   'NVM_DIR',
   'FNM_MULTISHELL_PATH',
-  // API keys for adapters
-  'ANTHROPIC_API_KEY',
-  'OPENAI_API_KEY',
-  'OPENAI_ORG_ID',
-  'GEMINI_API_KEY',
-  'GOOGLE_API_KEY',
-  'GOOGLE_APPLICATION_CREDENTIALS',
-  'GOOGLE_CLOUD_PROJECT',
-  'GOOGLE_CLOUD_LOCATION',
-  'AMP_API_KEY',
   // Proxy
   'HTTP_PROXY',
   'HTTPS_PROXY',
@@ -121,7 +101,7 @@ const ENV_ALLOWLIST = [
 ] as const;
 
 function buildSafeEnv(extra?: Record<string, string>): Record<string, string> {
-  const env: Record<string, string> = {};
+  const env = diagnosticEnv();
   for (const key of ENV_ALLOWLIST) {
     if (process.env[key]) env[key] = process.env[key]!;
   }
@@ -133,6 +113,29 @@ function buildSafeEnv(extra?: Record<string, string>): Record<string, string> {
   env.CI = 'true';
   env.NO_COLOR = '1';
   return env;
+}
+
+// Decode complete UTF-8 sequences even when a provider splits characters
+// across pipe writes. At the byte limit discard only the unfinished suffix.
+function outputCapture() {
+  const decoder = new StringDecoder('utf8');
+  let bytes = 0;
+  let text = '';
+  let clipped = false;
+  return {
+    append(data: Buffer) {
+      if (clipped) return;
+      const part = data.subarray(0, MAX_OUTPUT_BYTES - bytes);
+      bytes += part.length;
+      text += decoder.write(part);
+      clipped = part.length < data.length;
+    },
+    finish() {
+      return stripAnsi(
+        text + (clipped ? '\n[output truncated at 10MB]' : decoder.end()),
+      );
+    },
+  };
 }
 
 function normalizeWindowsPathForComparison(path: string): string {
@@ -167,11 +170,10 @@ export function execute(
   }
   return new Promise((resolve) => {
     const start = Date.now();
-    let stdout = '';
-    let stderr = '';
+    const stdout = outputCapture();
+    const stderr = outputCapture();
     let timedOut = false;
     let killTimer: NodeJS.Timeout | undefined;
-    let truncated = false;
 
     debug(`Executing: ${invocation.cmd} ${invocation.args.join(' ')}`);
 
@@ -240,21 +242,8 @@ export function execute(
       return;
     }
 
-    stdoutStream.on('data', (data: Buffer) => {
-      if (!truncated && stdout.length < MAX_OUTPUT_BYTES) {
-        stdout += data.toString();
-        if (stdout.length >= MAX_OUTPUT_BYTES) {
-          truncated = true;
-          stdout = `${stdout.slice(0, MAX_OUTPUT_BYTES)}\n[output truncated at 10MB]`;
-        }
-      }
-    });
-
-    stderrStream.on('data', (data: Buffer) => {
-      if (stderr.length < MAX_OUTPUT_BYTES) {
-        stderr += data.toString();
-      }
-    });
+    stdoutStream.on('data', stdout.append);
+    stderrStream.on('data', stderr.append);
 
     // A CLI can exit before it finishes reading a piped prompt.
     stdinStream.on('error', (err: NodeJS.ErrnoException) => {
@@ -311,8 +300,8 @@ export function execute(
       stopTracking();
       resolve({
         exitCode: code ?? 1,
-        stdout: stripAnsi(stdout),
-        stderr: stripAnsi(stderr),
+        stdout: stdout.finish(),
+        stderr: stderr.finish(),
         timedOut,
         durationMs: Date.now() - start,
       });
@@ -342,6 +331,7 @@ export async function captureAmpUsage(
   const result = await execute(
     {
       cmd: 'amp',
+      env: providerEnv('amp'),
       args: ['usage'],
       cwd: process.cwd(),
     },
@@ -422,12 +412,14 @@ export async function executeTest(
   // in their log output. If we see that, it means stdout contains CLI logging
   // rather than a clean model response — the "OK" match would be a false positive.
   const parsed = adapter.parseResult?.(result);
-  const echoedPrompt = result.stdout.includes('User instructions');
+  const echoedPrompt =
+    result.stdout.includes('User instructions') ||
+    result.stdout.trim() === prompt;
   const passed =
     result.exitCode === 0 &&
     parsed?.status !== 'error' &&
-    result.stdout.includes('OK') &&
-    !echoedPrompt;
+    !result.timedOut &&
+    result.stdout.trim() === 'OK';
 
   let error: string | undefined;
   if (!passed) {
@@ -444,7 +436,7 @@ export async function executeTest(
     } else if (result.stderr.trim()) {
       error = result.stderr.slice(0, 500);
     } else {
-      error = 'Output did not contain "OK"';
+      error = 'Expected exactly "OK"';
     }
   }
 

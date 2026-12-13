@@ -114,5 +114,7 @@ Be concise. This output will be passed to another agent as context for a more de
     );
   }
 
-  return { repoContext: result.stdout.trim() };
+  const repoContext = result.stdout.trim();
+  if (!repoContext) throw new Error('Discovery returned empty output.');
+  return { repoContext };
 }

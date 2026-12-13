@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { AMP_DEEP_SETTINGS_FILE, AMP_SETTINGS_FILE } from '../constants.js';
 import { hasReadOnlyAmpSettings } from '../core/amp-utils.js';
+import { providerEnv } from '../core/provider-env.js';
 import type {
   CostInfo,
   ExecResult,
@@ -99,7 +100,7 @@ export class AmpAdapter extends BaseAdapter {
     // Amp uses stdin for prompt delivery
     // Append oracle instruction like the existing skill does
     const deepSafetyPrompt =
-      isDeep && !req.minimal && !req.council
+      isDeep && !isolated
         ? '\n\nMANDATORY: Do not change any files. You are in read-only mode.'
         : '';
 
@@ -112,6 +113,7 @@ export class AmpAdapter extends BaseAdapter {
 
     return {
       cmd: req.binary ?? 'amp',
+      env: providerEnv('amp'),
       args,
       stdin: stdinContent,
       cwd: req.cwd,

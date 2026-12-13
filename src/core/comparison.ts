@@ -171,7 +171,7 @@ export function prepareComparison(
         return {
           ...meta,
           status: 'skipped',
-          reason: 'Review interrupted or duration exhausted.',
+          reason: 'Review incomplete, interrupted or duration exhausted.',
         };
       if (sources.length < 2)
         return {

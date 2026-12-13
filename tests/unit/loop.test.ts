@@ -251,17 +251,19 @@ describe('runLoop', () => {
       expect(result.rounds).toHaveLength(3);
     });
 
-    it('does not divide by zero when previous round has zero words', async () => {
-      wordCountsByRound = [0, 100, 50];
-
-      const result = await runLoop(
-        baseOptions({ rounds: 3, convergenceThreshold: 0.3 }),
-      );
-
-      // Should run all 3 rounds — the 0→100 comparison is skipped (prevWords === 0)
-      // and 100→50 ratio is 0.5 which is above 0.3
-      expect(result.rounds).toHaveLength(3);
-      expect(result.outcome).toBe('completed');
-    });
+    it.each([
+      [0, 100, 50],
+      [100, 0, 50],
+    ])(
+      'stops on empty replies without reporting convergence (%i, %i, %i)',
+      async (a, b, c) => {
+        wordCountsByRound = [a, b, c];
+        const onConvergence = vi.fn();
+        const result = await runLoop(baseOptions({ rounds: 3, onConvergence }));
+        expect(result.rounds).toHaveLength(a === 0 ? 1 : 2);
+        expect(result.outcome).toBe('incomplete');
+        expect(onConvergence).not.toHaveBeenCalled();
+      },
+    );
   });
 });

@@ -1,4 +1,5 @@
 import { sanitizePath } from '../constants.js';
+import { providerEnv } from '../core/provider-env.js';
 import type { Invocation, RunRequest } from '../types.js';
 import { BaseAdapter } from './base.js';
 
@@ -78,14 +79,22 @@ export class CodexAdapter extends BaseAdapter {
         cmd: req.binary ?? 'codex',
         args,
         stdin: req.prompt,
-        ...(local && this.ollamaHost
-          ? { env: { CODEX_OSS_BASE_URL: `${this.ollamaHost}/v1` } }
-          : {}),
+        env: {
+          ...providerEnv('codex', { probe: local }),
+          ...(local && this.ollamaHost
+            ? { CODEX_OSS_BASE_URL: `${this.ollamaHost}/v1` }
+            : {}),
+        },
         cwd: req.cwd,
       };
     }
     args.push(instruction);
 
-    return { cmd: req.binary ?? 'codex', args, cwd: req.cwd };
+    return {
+      cmd: req.binary ?? 'codex',
+      env: providerEnv('codex'),
+      args,
+      cwd: req.cwd,
+    };
   }
 }

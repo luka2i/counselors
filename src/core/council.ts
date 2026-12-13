@@ -201,9 +201,27 @@ export function councilPrompt(
     Math.min(2048, Math.floor(available / 3)),
   );
   if (!q) throw new Error('Question is empty or exceeds the council budget.');
-  const share = Math.floor(
-    (available - Buffer.byteLength(q.json)) / order.length,
-  );
+  // Size the largest possible ballot, including rotations that omit a
+  // different author. Return spare space from short answers to longer ones.
+  let remaining = available - Buffer.byteLength(q.json);
+  const sizes = [...answers.values()]
+    .map((body) => {
+      const record = reportRecord('A', body, remaining);
+      return !record || record.truncated
+        ? remaining
+        : Buffer.byteLength(record.json);
+    })
+    .sort((a, b) => b - a)
+    .slice(0, order.length);
+  let share = remaining;
+  for (let slots = order.length; slots > 0; slots--) {
+    const smallest = sizes[slots - 1];
+    if (smallest * slots > remaining) {
+      share = Math.floor(remaining / slots);
+      break;
+    }
+    remaining -= smallest;
+  }
   const truncated: string[] = [];
   const records = order.map((author, i) => {
     const record = reportRecord(label(i), answers.get(author) ?? '', share);
@@ -218,14 +236,10 @@ export function councilPrompt(
     // Reclaim the space left by short answers without shrinking any excerpt.
     // Reserve the largest possible ballot across the whole panel so every
     // voter gets the same question even when omitting a different author.
-    const sizes = [...answers.values()].map((body) => {
-      const record = reportRecord('A', body, share);
-      return record ? Buffer.byteLength(record.json) : 0;
-    });
-    const reserved = sizes
-      .sort((a, b) => b - a)
-      .slice(0, order.length)
-      .reduce((sum, bytes) => sum + bytes, 0);
+    const reserved = sizes.reduce(
+      (sum, bytes) => sum + Math.min(bytes, share),
+      0,
+    );
     q = reportRecord('Q', question, available - reserved) ?? q;
   }
   const text = [instructions, q.json, ...records].join('\n');

@@ -319,6 +319,7 @@ export function registerLoopCommand(program: Command): void {
             });
             repoContext = discovery.repoContext;
           } catch (e) {
+            reporter.executionFinished();
             error(
               `Discovery failed: ${e instanceof Error ? e.message : String(e)}`,
             );
@@ -347,6 +348,7 @@ export function registerLoopCommand(program: Command): void {
             });
             generatedPrompt = result.generatedPrompt;
           } catch (e) {
+            reporter.executionFinished();
             error(
               `Prompt writing failed: ${e instanceof Error ? e.message : String(e)}`,
             );
@@ -402,6 +404,7 @@ export function registerLoopCommand(program: Command): void {
               });
               repoContext = discovery.repoContext;
             } catch (e) {
+              reporter.executionFinished();
               error(
                 `Discovery failed: ${e instanceof Error ? e.message : String(e)}`,
               );
@@ -429,6 +432,7 @@ export function registerLoopCommand(program: Command): void {
               });
               generatedPrompt = result.generatedPrompt;
             } catch (e) {
+              reporter.executionFinished();
               error(
                 `Prompt writing failed: ${e instanceof Error ? e.message : String(e)}`,
               );
@@ -555,6 +559,7 @@ export function registerLoopCommand(program: Command): void {
           readOnlyPolicy,
           branchDiff: review.branchDiff,
           tools: allReports,
+          outcome: loopResult.outcome,
           rounds: loopResult.rounds,
           totalRounds: loopResult.rounds.length,
           durationMs: Date.now() - runStart,
@@ -568,7 +573,8 @@ export function registerLoopCommand(program: Command): void {
           comparison,
           retry,
           durationMs === undefined ? Infinity : runStart + durationMs,
-          loopResult.outcome === 'aborted',
+          loopResult.outcome === 'aborted' ||
+            loopResult.outcome === 'incomplete',
         );
 
         reporter.printSummary(manifest, { json: opts.json });

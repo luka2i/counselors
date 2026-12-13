@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import pLimit from 'p-limit';
-import { resolveAdapter } from '../adapters/index.js';
+import { profileAdapter, resolveAdapter } from '../adapters/index.js';
 import { sanitizeId } from '../constants.js';
 import type {
   Config,
@@ -15,6 +15,7 @@ import {
   execute,
 } from './executor.js';
 import { safeWriteFile } from './fs-utils.js';
+import { promptDigest } from './prompt-builder.js';
 import { eligibleToolIds } from './read-only.js';
 import { withReviewWorkspace } from './review-workspace.js';
 import {
@@ -74,6 +75,7 @@ export async function dispatch(
     limit(async (): Promise<ToolReport> => {
       const toolConfig = config.tools[id];
       const adapter = resolveAdapter(id, toolConfig);
+      const provider = profileAdapter(id, toolConfig);
 
       const toolTimeout = toolConfig.timeout ?? config.defaults.timeout;
       const toolTimeoutMs = toolTimeout * 1000;
@@ -95,10 +97,7 @@ export async function dispatch(
       };
 
       // Usage probes run in the project with ordinary settings.
-      const isAmp =
-        !options.minimal &&
-        !options.council &&
-        (toolConfig.adapter ?? id) === 'amp';
+      const isAmp = !options.minimal && !options.council && provider === 'amp';
       const comparisonDeadline = options.synthesis
         ? Math.min(options.deadlineMs ?? Infinity, Date.now() + toolTimeoutMs)
         : Infinity;
@@ -133,7 +132,7 @@ export async function dispatch(
               });
             };
             return workspace === 'fresh'
-              ? withReviewWorkspace(req, adapter.id, invoke)
+              ? withReviewWorkspace(req, provider, invoke)
               : invoke(workspace);
           },
           options.synthesis ? comparisonDeadline : options.deadlineMs,
@@ -144,7 +143,7 @@ export async function dispatch(
       const result = options.minimal
         ? await runAttempts('fresh')
         : options.synthesis
-          ? await withReviewWorkspace(req, adapter.id, runAttempts)
+          ? await withReviewWorkspace(req, provider, runAttempts)
           : await runAttempts({
               ...req,
               cwd: options.cwd,
@@ -185,6 +184,9 @@ export async function dispatch(
         // Adapter-authoritative fields
         ...parsed,
         // Dispatcher-only fields (never overridden by adapter)
+        ...(parsed.status === 'success' && {
+          outputSha256: promptDigest(result.stdout),
+        }),
         outputFile,
         stderrFile,
         cost: cost ?? undefined,

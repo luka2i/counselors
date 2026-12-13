@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { localOllamaHost } from './core/ollama.js';
+import { accountKeys } from './core/provider-env.js';
 
 // ── Read-only levels ──
 
@@ -28,6 +29,7 @@ export const ToolConfigSchema = z.object({
   timeout: z.number().optional(),
   stdin: z.boolean().optional(),
   custom: z.boolean().optional(),
+  passEnv: z.array(z.enum(accountKeys)).optional(),
   optIn: z.boolean().optional(),
   inlinePriorOutputs: z.boolean().optional(),
 });
@@ -110,6 +112,7 @@ export interface CostInfo {
 }
 
 export interface ToolReport {
+  outputSha256?: string;
   attempts?: number;
   toolId: string;
   status: 'success' | 'error' | 'timeout' | 'skipped';
@@ -228,6 +231,7 @@ export interface RunManifest {
   tools: ToolReport[];
   rounds?: RoundManifest[];
   totalRounds?: number;
+  outcome?: 'completed' | 'aborted' | 'converged' | 'incomplete';
   durationMs?: number;
   preset?: string;
 }

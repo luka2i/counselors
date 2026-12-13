@@ -1,6 +1,10 @@
 import { basename } from 'node:path';
 import type { Command } from 'commander';
-import { isBuiltInTool, resolveAdapter } from '../adapters/index.js';
+import {
+  isBuiltInTool,
+  profileAdapter,
+  resolveAdapter,
+} from '../adapters/index.js';
 import type { Config, MinimalPlan, ToolConfig } from '../types.js';
 import { warn } from '../ui/logger.js';
 import { createMinimalProbe } from './cli-compatibility.js';
@@ -38,7 +42,7 @@ const limitations: Record<string, string | null> = {
 };
 
 export function minimalLimitation(id: string, tool: ToolConfig) {
-  return limitations[tool.adapter ?? id];
+  return limitations[profileAdapter(id, tool)];
 }
 
 function nativeChat(tool: ToolConfig) {
@@ -120,7 +124,7 @@ export function planMinimal(
       throw new Error(`Unknown profile for --minimal "${id}".`);
     const tool = config.tools[id];
     const adapter = resolveAdapter(id, tool);
-    const name = tool.adapter ?? id;
+    const name = profileAdapter(id, tool);
     if (!isBuiltInTool(name) || !Object.hasOwn(limitations, name)) {
       if (nativeChat(tool)) continue;
       throw new Error(

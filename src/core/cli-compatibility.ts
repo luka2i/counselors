@@ -3,21 +3,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import stripAnsi from 'strip-ansi';
-import { resolveAdapter } from '../adapters/index.js';
+import { profileAdapter, resolveAdapter } from '../adapters/index.js';
 import { VERSION_TIMEOUT } from '../constants.js';
 import type { ToolConfig } from '../types.js';
 import { findBinary } from './discovery.js';
+import { diagnosticEnv } from './provider-env.js';
 
-function probe(binary: string, args: string[]): string {
-  const env: NodeJS.ProcessEnv = { NO_COLOR: '1', CI: 'true' };
-  for (const [key, value] of Object.entries(process.env)) {
-    if (
-      /^(PATH|PATHEXT|HOME|USER|USERPROFILE|SystemRoot|WINDIR|ComSpec|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA|XDG_CONFIG_HOME)$/i.test(
-        key,
-      )
-    )
-      env[key] = value;
-  }
+function probe(binary: string, args: string[], provider: string): string {
+  const env = diagnosticEnv(provider);
   const cwd = mkdtempSync(join(tmpdir(), 'counselors-probe-'));
   try {
     const result = crossSpawn.sync(binary, args, {
@@ -50,11 +43,12 @@ export function createMinimalProbe() {
     const found = findBinary(tool.binary);
     if (!found) throw new Error('Executable not found.');
     const binary = resolve(found);
+    const provider = profileAdapter(id, tool);
     const read = (args: string[]) => {
-      const key = JSON.stringify([binary, args]);
+      const key = JSON.stringify([provider, binary, args]);
       const cached = cache.get(key);
       if (cached !== undefined) return cached;
-      const result = probe(binary, args);
+      const result = probe(binary, args, provider);
       cache.set(key, result);
       return result;
     };
@@ -86,7 +80,7 @@ export function createMinimalProbe() {
       throw new Error(
         `Missing CLI options: ${missing.join(', ') || 'no help available'}.`,
       );
-    if (adapter.id !== 'codex') return binary;
+    if (provider !== 'codex') return binary;
     const switches = args.flatMap((arg, i) =>
       arg === '--enable' || arg === '--disable' ? [arg, args[i + 1]] : [],
     );

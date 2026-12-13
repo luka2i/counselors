@@ -1,3 +1,4 @@
+import { providerEnv } from '../core/provider-env.js';
 import type { Invocation, RunRequest } from '../types.js';
 import { BaseAdapter } from './base.js';
 
@@ -56,8 +57,9 @@ export class GeminiAdapter extends BaseAdapter {
 
     return {
       cmd: req.binary ?? 'gemini',
+      env: providerEnv('gemini'),
       args,
-      stdin: req.minimal || req.council ? req.prompt : prompt,
+      stdin: this.isIsolated(req) ? req.prompt : prompt,
       cwd: req.cwd,
     };
   }

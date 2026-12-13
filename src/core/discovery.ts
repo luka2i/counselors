@@ -23,6 +23,7 @@ import {
   VERSION_TIMEOUT,
 } from '../constants.js';
 import type { DiscoveryResult } from '../types.js';
+import { diagnosticEnv } from './provider-env.js';
 
 const DEFAULT_WINDOWS_EXTENSIONS = ['.com', '.exe', '.bat', '.cmd'];
 
@@ -98,6 +99,7 @@ export function findBinary(command: string): string | null {
   const lookupCmd = process.platform === 'win32' ? 'where' : 'which';
   try {
     const result = execFileSync(lookupCmd, [command], {
+      env: diagnosticEnv(),
       timeout: DISCOVERY_TIMEOUT,
       stdio: ['pipe', 'pipe', 'pipe'],
       encoding: 'utf-8',
@@ -269,19 +271,11 @@ export function grokProtocol(
 /**
  * Get binary version via --version flag.
  */
-export function getBinaryVersion(binaryPath: string): string | null {
-  // Keep provider keys out of Grok discovery, including its shared aliases.
-  const env =
-    grokAlias(binaryPath) ||
-    /(?:^|[\\/])grok(?:\.(?:cmd|exe|bat|com))?$/i.test(binaryPath)
-      ? Object.fromEntries(
-          Object.entries(process.env).filter(([key]) =>
-            /^(PATH|PATHEXT|HOME|USERPROFILE|SystemRoot|ComSpec|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA)$/i.test(
-              key,
-            ),
-          ),
-        )
-      : undefined;
+export function getBinaryVersion(
+  binaryPath: string,
+  provider = '',
+): string | null {
+  const env = diagnosticEnv(provider);
   const result = crossSpawn.sync(binaryPath, ['--version'], {
     env,
     timeout: VERSION_TIMEOUT,
@@ -310,7 +304,7 @@ export function discoverTool(
   for (const cmd of commands) {
     const path = findBinary(cmd);
     if (path) {
-      const version = getBinaryVersion(path);
+      const version = getBinaryVersion(path, commands[0]);
       if (commands[0] === 'grok' && !grokProtocol(cmd, version)) continue;
       return { toolId: commands[0], found: true, path, version, command: cmd };
     }

@@ -24,7 +24,9 @@ function profile(code: string, level = 'enforced') {
 }
 
 function configure(
-  judge = profile('process.stdin.pipe(process.stdout)'),
+  judge: Record<string, unknown> = profile(
+    'process.stdin.pipe(process.stdout)',
+  ),
   maxContextKb = 4,
 ) {
   const tools = {
@@ -70,6 +72,33 @@ describe('an optional final comparison', () => {
     configure();
   });
   afterEach(() => rmSync(cwd, { recursive: true, force: true }));
+
+  it.each(['run', 'loop'])(
+    'keeps the Gemini %s comparison within its recorded byte budget',
+    (command) => {
+      const binary = join(cwd, 'gemini');
+      writeFileSync(
+        binary,
+        '#!/usr/bin/env node\nprocess.stdin.pipe(process.stdout)\n',
+        { mode: 0o700 },
+      );
+      configure(
+        { binary, adapter: 'gemini', readOnly: { level: 'enforced' } },
+        2,
+      );
+      const result = run(
+        command,
+        '-t',
+        'one,two',
+        ...(command === 'loop' ? ['--rounds', '1'] : []),
+        ...flags,
+      );
+      const { context, report } = result.synthesis;
+      expect(report.status).toBe('success');
+      expect(readFileSync(report.outputFile).length).toBe(context.usedBytes);
+      expect(context.usedBytes).toBeLessThanOrEqual(2048);
+    },
+  );
 
   it('sends only bounded successful responses and records the extra call separately', () => {
     const result = run('run', '-t', 'one,two,failed,empty', ...flags);

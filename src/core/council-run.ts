@@ -38,7 +38,16 @@ const savedRun = z.object({
   prompt: z.string().optional(),
   promptSource: z.enum(['inline', 'file', 'stdin']).optional(),
   slug: z.string().optional(),
-  tools: z.array(z.object({ toolId: z.string(), status: z.string() })),
+  tools: z.array(
+    z.object({
+      toolId: z.string(),
+      status: z.string(),
+      outputSha256: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional(),
+    }),
+  ),
 });
 
 // Never follow paths or select recipients from untrusted run metadata.
@@ -74,17 +83,24 @@ export function savedAnswers(folder: string, ids: string[]) {
       );
   }
   const answers = new Map<string, string>();
+  const hashed = data.data.tools.some((tool) => tool.outputSha256);
+  if (!hashed)
+    process.stderr.write(
+      'Legacy run without answer checksums. Verify its contents before reuse.\n',
+    );
   for (const id of ids) {
     if (!SAFE_ID_RE.test(id)) throw new Error('Invalid saved profile ID.');
     const reports = data.data.tools.filter((t) => t.toolId === id);
     if (reports.length !== 1 || reports[0].status !== 'success')
       throw new Error(`Expected one successful saved answer for ${id}.`);
-    const text = readCatalogFile(
-      join(folder, `${id}.md`),
-      4 * 1024 * 1024,
-    ).trim();
-    if (!text) throw new Error(`Empty saved answer for ${id}.`);
-    answers.set(id, text);
+    const text = readCatalogFile(join(folder, `${id}.md`), 4 * 1024 * 1024);
+    const digest = reports[0].outputSha256;
+    if (hashed && promptDigest(text) !== digest)
+      throw new Error(
+        `Saved answer for ${id} has changed. Restore the original or start a new run.`,
+      );
+    if (!text.trim()) throw new Error(`Empty saved answer for ${id}.`);
+    answers.set(id, text.trim());
   }
   return { answers, question };
 }
@@ -211,19 +227,22 @@ export async function runCouncil(
     answers: [],
     ballots: [],
   };
-  const save = () => {
+  const checkpoint = () => {
     safeWriteFile(
       join(outputDir, 'council.json'),
       JSON.stringify(result, null, 2),
       { mode: 0o600 },
     );
+  };
+  const save = () => {
+    checkpoint();
     safeWriteFile(join(outputDir, 'summary.md'), summary(result), {
       mode: 0o600,
     });
     return result;
   };
   const stop = (reason: string) => {
-    result.reason = reason;
+    result.reason ??= reason;
     return save();
   };
   const limit = pLimit(config.defaults.maxParallel);
@@ -239,7 +258,16 @@ export async function runCouncil(
       council: true,
       minimal: Boolean(plan.minimal),
       onProgress: ({ event }) => {
-        if (event === 'started') result.launchedCalls++;
+        if (event !== 'started') return;
+        result.launchedCalls++;
+        // Do not wait for a whole answer or ballot batch to settle. A forced
+        // exit may interrupt it. Stop queueing new work if persistence fails.
+        try {
+          checkpoint();
+        } catch {
+          result.reason = 'Failed to record a council launch.';
+          shutdown.abort();
+        }
       },
       onReportText: (_, text) => {
         body = text.trim();
@@ -252,6 +280,7 @@ export async function runCouncil(
     return { report, body };
   };
   const { members, weights, budgetBytes } = plan;
+  checkpoint();
   if (!plan.from) {
     safeWriteFile(join(outputDir, 'prompt.md'), question, { mode: 0o600 });
     result.answers = await Promise.all(
@@ -371,6 +400,8 @@ export async function runCouncil(
     mkdirSync(folder, { mode: 0o700 });
     const { report } = await invoke(writer, text, folder);
     result.synthesis = { order, report, context };
+    if (shutdown.signal.aborted)
+      return stop('Final synthesis interrupted. The vote remains available.');
     if (report.status !== 'success')
       return stop('Final synthesis failed. The vote remains available.');
   }

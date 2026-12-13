@@ -1,3 +1,4 @@
+import { providerEnv } from '../core/provider-env.js';
 import type {
   ExecResult,
   Invocation,
@@ -45,17 +46,23 @@ export class OpenCodeAdapter extends ReviewAgent {
 
   buildInvocation(req: RunRequest): Invocation {
     const flags = this.flags(req);
+    const model = flags.findIndex(
+      (flag) => flag === '-m' || flag === '--model',
+    );
+    const provider = model < 0 ? '' : flags[model + 1]?.split('/')[0];
+    const env = ['anthropic', 'openai', 'google'].includes(provider)
+      ? providerEnv(provider)
+      : {};
     const restricted = req.readOnlyPolicy !== 'none' || !req.promptFilePath;
+    if (this.isIsolated(req))
+      env.OPENCODE_PERMISSION = JSON.stringify({ '*': 'deny' });
+    else if (restricted) env.OPENCODE_PERMISSION = permissions;
     return {
       cmd: req.binary ?? 'opencode',
       args: ['run', '--pure', ...flags],
       stdin: req.prompt,
       cwd: req.cwd,
-      env: this.isIsolated(req)
-        ? { OPENCODE_PERMISSION: JSON.stringify({ '*': 'deny' }) }
-        : restricted
-          ? { OPENCODE_PERMISSION: permissions }
-          : undefined,
+      env: Object.keys(env).length ? env : undefined,
     };
   }
 }
