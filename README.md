@@ -18,7 +18,9 @@ This fork publishes its own [releases](https://github.com/luka2i/counselors/rele
 
 [Version 0.7.0](https://github.com/luka2i/counselors/releases/tag/v0.7.0) adds [Grok Build discovery and OpenCode support](#grok-build-and-opencode), plus [optional retries and pauses between rounds](#retries-and-round-delays). Existing Grok profiles keep their IDs. Retries and round delays are off by default.
 
-[Version 0.8.0](https://github.com/luka2i/counselors/releases/tag/v0.8.0) adds [automatic model catalogs](#automatic-model-catalogs), [branch reviews](#review-committed-changes) and [optional comparisons](#opt-in-to-a-final-comparison). The 0.9.0 preview adds [blind voting](#blind-voting). To test a checkout before its release, use `npm ci` and `npm run build` in the checkout, then substitute `node dist/cli.js` for `counselors` in the examples.
+[Version 0.8.0](https://github.com/luka2i/counselors/releases/tag/v0.8.0) adds [automatic model catalogs](#automatic-model-catalogs), [branch reviews](#review-committed-changes) and [optional comparisons](#opt-in-to-a-final-comparison).
+
+[Version 0.9.0](https://github.com/luka2i/counselors/releases/tag/v0.9.0) adds [blind peer voting](#blind-voting) and [minimal mode](#minimal-mode). Preview a vote with `counselors council`, then set a limit on CLI launches with `--max-calls`.
 
 ## Install
 
@@ -35,10 +37,10 @@ counselors --version
 
 ### Standalone on macOS or Linux
 
-The installer supports arm64 and x64. It checks the binary against its release SHA-256 checksum. Download the [pinned installer](https://github.com/luka2i/counselors/blob/v0.7.0/install.sh) in a scratch directory and review it before running it.
+The installer supports arm64 and x64. It checks the binary against its release SHA-256 checksum. Download the [pinned installer](https://github.com/luka2i/counselors/blob/v0.9.0/install.sh) in a scratch directory and review it before running it.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/luka2i/counselors/v0.7.0/install.sh -o install-counselors.sh
+curl -fsSL https://raw.githubusercontent.com/luka2i/counselors/v0.9.0/install.sh -o install-counselors.sh
 ```
 
 The default destination is `~/.local/bin`. Set `INSTALL_DIR` to change it. The installer selects the latest published release by default. Set `COUNSELORS_VERSION` to pin a published tag. Put that directory first on your `PATH` if you have another copy installed.
@@ -219,7 +221,7 @@ Preview a request that includes a file. Inspect the generated `prompt.md` for se
 counselors mkdir "Which comparison is wrong?" --context review.md --json
 ```
 
-Since v0.6.1, `-f` with `--context` writes the combined prompt into a fresh run directory. File and stdin tools receive the same context. With v0.6.0, put the context in the file yourself and use `-f` alone. In the v0.9.0 preview, `-f` reuses only a fresh output directory containing `prompt.md` and optionally the run marker. A different filename or existing reports trigger a fresh directory. Earlier versions could overwrite reports in this case.
+Since v0.6.1, `-f` with `--context` writes the combined prompt into a fresh run directory. File and stdin tools receive the same context. With v0.6.0, put the context in the file yourself and use `-f` alone. Since v0.9.0, `-f` reuses only a fresh output directory containing `prompt.md` and optionally the run marker. A different filename or existing reports trigger a fresh directory. Earlier versions could overwrite reports in this case.
 
 ### Review committed changes
 
@@ -236,16 +238,16 @@ counselors run "Review the committed changes" -t codex-gpt-6.2-sol --diff branch
 
 ## Minimal mode
 
-**0.9.0 preview.** Use `--minimal` for a self-contained question or translation. Counselors starts each attempt in a fresh temporary directory, skips its usual inline review template and asks the CLI to suppress skills and plugins. It warns on stderr about profiles with partial support. **`--minimal-strict` stops the whole plan before dispatch** if any required profile has partial support, including a judge or final writer.
+Use `--minimal` for a self-contained question or translation. Counselors starts each attempt in a fresh temporary directory, skips its usual inline review template and asks the CLI to suppress skills and plugins. It warns on stderr about profiles with partial support. **`--minimal-strict` stops the whole plan before dispatch** if any required profile has partial support, including a judge or final writer.
 
-Build this checkout with `npm ci` and `npm run build`. These examples use the [review group](#compare-four-answers) and make no model calls.
+These examples use the [review group](#compare-four-answers) and make no model calls.
 
 ```bash
-node dist/cli.js doctor --group review --minimal
-node dist/cli.js run -g review --minimal --dry-run "Translate 'Good morning' into Ukrainian."
-node dist/cli.js run -t claude-default,codex-gpt-6.2-sol --minimal-strict --dry-run "Explain the idiom break the ice."
-node dist/cli.js loop -g review --minimal --rounds 2 --dry-run "Suggest a book title."
-node dist/cli.js council -g review --minimal --chair host "Suggest a book title."
+counselors doctor --group review --minimal
+counselors run -g review --minimal --dry-run "Translate 'Good morning' into Ukrainian."
+counselors run -t claude-default,codex-gpt-6.2-sol --minimal-strict --dry-run "Explain the idiom break the ice."
+counselors loop -g review --minimal --rounds 2 --dry-run "Suggest a book title."
+counselors council -g review --minimal --chair host "Suggest a book title."
 ```
 
 Use `doctor --minimal` to check installed CLIs, optionally scoped to a group. Both minimal modes also check the required CLI options against `--help` and check Codex feature switches with `features list` before starting a run, even for a dry run. A failed check or missing option stops the entire plan before any model receives a prompt. Partial support produces a warning with `--minimal` and stops `--minimal-strict`. The run uses the executable path that passed these checks, including retries and final reviewers. This leaves your saved profile unchanged.
@@ -285,7 +287,7 @@ counselors loop --preset bughunt "Check sorting and missing tests" --rounds 3 --
 - **Presets.** `bughunt`, `contracts`, `invariants`, `regression`, and `security` default to three rounds. `hotspots` defaults to four. All six request strict read-only dispatch by default. You can also pass a YAML file path to `--preset`. Start with the [bughunt definition](assets/presets/bughunt.yml). The fields `name` and `description` are required, while `defaultRounds` and `defaultReadOnly` are optional.
 - **Preparation.** Since v0.6.1, presets and ordinary inline questions use the first eligible tool for discovery and prompt writing. Use `--discovery-tool` to choose another profile. Without a preset, `-f`, piped input, or `--no-inline-enhancement` skips those steps. Ordinary loops add review guidelines. [Minimal mode](#minimal-mode) skips both preparation steps and those guidelines.
 - **Stopping.** `--duration` is checked between rounds. The first round always starts, and an active round can exceed the duration. Set `--rounds` as well if you want a count limit. By default, the loop stops early when total words fall below 30% of the previous round. Set `--convergence-threshold 0` to disable this check.
-- **0.9.0 preview.** Empty discovery or prompt-writing output stops preparation before reviewers start. Convergence requires two complete rounds with the same profiles and nonempty replies. A missing, failed or empty reply ends the loop with `outcome: "incomplete"` in `run.json` and skips the final comparison. Inspect `outcome` and each report even when the command exits successfully.
+- Empty discovery or prompt-writing output stops preparation before reviewers start. Convergence requires two complete rounds with the same profiles and nonempty replies. A missing, failed or empty reply ends the loop with `outcome: "incomplete"` in `run.json` and skips the final comparison. Inspect `outcome` and each report even when the command exits successfully.
 
 ### Retries and round delays
 
@@ -323,7 +325,7 @@ counselors loop -t ollama-demo,studio-demo -f review.md --rounds 2 --synthesize 
 
 ## Blind voting
 
-**0.9.0 preview.** Build this checkout first. Use `run` for a repository investigation and `council` for a self-contained question or a vote on saved answers. Plain `council` prints a plan and exits without calling models. Choose the [four-member review group](#compare-four-answers) or replace the group and profile names below with your own.
+Use `run` for a repository investigation and `council` for a self-contained question or a vote on saved answers. Plain `council` prints a plan and exits without calling models. Choose the [four-member review group](#compare-four-answers) or replace the group and profile names below with your own.
 
 | Four authors | New answers | Reuse answers with `--from` |
 | --- | ---: | ---: |
@@ -334,12 +336,12 @@ counselors loop -t ollama-demo,studio-demo -f review.md --rounds 2 --synthesize 
 | Three voters, one answer-only author, `--chair <profile>` | 7–8 calls | 3–4 calls |
 
 ```bash
-node dist/cli.js council --group review -f review.md
-node dist/cli.js council --group review -f review.md --judge studio-demo
-node dist/cli.js council --group review -f review.md --synthesize codex-gpt-6.2-sol
+counselors council --group review -f review.md
+counselors council --group review -f review.md --judge studio-demo
+counselors council --group review -f review.md --synthesize codex-gpt-6.2-sol
 ```
 
-In the 0.9.0 preview, `council` and commands with `--synthesize` check the selected executables before the first model request. Grok aliases such as `agent` must identify as a compatible CLI at this point and again at launch. Reusing a run skips executable checks for authors who make no new calls. A relative path like `./reviewer` must exist in the invocation directory. Only bare executable names use command search.
+`council` and commands with `--synthesize` check the selected executables before the first model request. Grok aliases such as `agent` must identify as a compatible CLI at this point and again at launch. Reusing a run skips executable checks for authors who make no new calls. A relative path like `./reviewer` must exist in the invocation directory. Only bare executable names use command search.
 
 **Review the recipients before approving.** Each judge gets the question and excerpts of the answers it scores. Hosted recipients can receive local answers and private code. Adding `--max-calls 9` to the third example authorizes up to nine prompt-bearing CLI launches. An insufficient budget stops the plan before sending any prompts. `--dry-run` always wins. `launchedCalls` counts processes that start, including ones that later fail. Local version, help and feature checks are excluded. Council skips separate Amp usage queries. Provider-side tools, reasoning, internal retries and token usage vary by CLI.
 
@@ -348,7 +350,7 @@ To avoid repeating a completed review, give `--from` the directory containing `r
 For example, set `RUN_DIR` to a single-round output directory and use a verified [local profile](#local-models) for a single combined review. This preview makes zero calls. Append `--max-calls 1` to launch it.
 
 ```bash
-node dist/cli.js council --group review --from "$RUN_DIR" --judge studio-demo --json
+counselors council --group review --from "$RUN_DIR" --judge studio-demo --json
 ```
 
 ### Who votes and who chairs?
@@ -356,8 +358,8 @@ node dist/cli.js council --group review --from "$RUN_DIR" --judge studio-demo --
 All authors vote by default. Use `--answer-only` to exclude specific authors from voting. At least two voters must remain. These commands preview a four-author council with three voters.
 
 ```bash
-node dist/cli.js council --group review --answer-only grok-default --chair host -f review.md
-node dist/cli.js council --group review --answer-only grok-default --chair claude-default -f review.md
+counselors council --group review --answer-only grok-default --chair host -f review.md
+counselors council --group review --answer-only grok-default --chair claude-default -f review.md
 ```
 
 - `--chair <profile>` calls a member or an outside profile only if the vote needs a decision. The chair receives freshly shuffled excerpts, aggregate scores and anonymous reviewer comments within the prompt budget. Allow for the full plan with `--max-calls 8` in the second example. Check `launchedCalls` in `council.json` for the actual count.
@@ -367,9 +369,9 @@ node dist/cli.js council --group review --answer-only grok-default --chair claud
 To save defaults, create a separate group. Replace the sample IDs with configured profiles. The first command writes your user configuration. Repeating `groups add` replaces the membership and roles together.
 
 ```bash
-node dist/cli.js groups add panel --tools claude-default,codex-gpt-6.2-sol,grok-default,antigravity-default --answer-only grok-default --chair host
-node dist/cli.js groups list
-node dist/cli.js council --group panel -f review.md
+counselors groups add panel --tools claude-default,codex-gpt-6.2-sol,grok-default,antigravity-default --answer-only grok-default --chair host
+counselors groups list
+counselors council --group panel -f review.md
 ```
 
 Saved roles apply only to `council` with that single group. Explicit flags override the corresponding defaults. `--judge` ignores both saved roles. Use `--tools` alone for an independent panel. Project settings cannot appoint a recipient.
@@ -393,7 +395,7 @@ Each serialized ballot or final writer prompt fits within the smaller of `maxCon
 
 ## Results and automation
 
-By default, each run gets a timestamped directory under `./agents/counselors/`. Use `--output-dir` to choose a dedicated base directory. In the 0.9.0 preview, only one invocation can claim a fresh `prompt.md` directory. Concurrent or later invocations get separate directories. When `loop -f` adds context or instructions, it keeps the original file and writes the expanded prompt in a separate directory. Use the paths in the returned manifest.
+By default, each run gets a timestamped directory under `./agents/counselors/`. Use `--output-dir` to choose a dedicated base directory. Only one invocation can claim a fresh `prompt.md` directory. Concurrent or later invocations get separate directories. When `loop -f` adds context or instructions, it keeps the original file and writes the expanded prompt in a separate directory. Use the paths in the returned manifest.
 
 | File | What to check |
 | --- | --- |
@@ -405,7 +407,7 @@ By default, each run gets a timestamped directory under `./agents/counselors/`. 
 
 For scripts, request `--json` and check that **every expected ID** appears in `tools` with `status` equal to `success` and a nonempty response. Check each round separately in loops. A zero exit code can accompany failed reports, and strict filtering can omit profiles entirely.
 
-In the 0.9.0 preview, each output stream has a 10 MiB byte limit. A clipped answer has `status: "error"` and `outputTruncated: true`. Its partial file remains available for inspection. Counselors excludes it from comparisons and voting. A clipped diagnostic stream sets `stderrTruncated: true` independently. Complete answers up to 10 MiB can be reused with `--from`.
+Each output stream has a 10 MiB byte limit. A clipped answer has `status: "error"` and `outputTruncated: true`. Its partial file remains available for inspection. Counselors excludes it from comparisons and voting. A clipped diagnostic stream sets `stderrTruncated: true` independently. Complete answers up to 10 MiB can be reused with `--from`.
 
 ## Configuration
 
@@ -424,9 +426,9 @@ To limit parallelism for one project, save this as `.counselors.json` in the dir
 
 Project files can override defaults, including the output directory. They cannot define tools or groups or weaken the global read-only setting.
 
-- In the 0.9.0 preview, avoid `prompt`, `summary`, `round-notes` and `final-notes` as profile names. Profile filenames must be distinct after sanitization, ignoring case. Use `tools rename` to repair existing names.
+- Avoid `prompt`, `summary`, `round-notes` and `final-notes` as profile names. Profile filenames must be distinct after sanitization, ignoring case. Use `tools rename` to repair existing names.
 - Set `"optIn": true` on a global profile to exclude it from implicit selection in `run`, `loop`, and `tools test`. You can still select it explicitly or through a group.
-- In the 0.9.0 preview, `run` and `loop` take the highest number of occurrences of each profile in any one selected group. A profile listed once in one group and twice in another runs twice, in either group order. A group also absorbs the first matching ID in `--tools`. Further explicit repetitions request independent answers. Peer councils require distinct members.
+- `run` and `loop` take the highest number of occurrences of each profile in any one selected group. A profile listed once in one group and twice in another runs twice, in either group order. A group also absorbs the first matching ID in `--tools`. Further explicit repetitions request independent answers. Peer councils require distinct members.
 - Without `--tools` or `--group`, an interactive terminal offers a picker when multiple profiles qualify. Select IDs explicitly in scripts. Empty selectors stop the command.
 
 ### Command reference
@@ -445,7 +447,7 @@ counselors groups --help
 | --- | --- |
 | Find installed CLIs and inspect settings | `tools discover`, `ls -v`, `config`, `doctor`, `doctor --group review` |
 | Choose models and manage profiles | `tools models`, `tools add`, `tools add-local`, `tools rename`, `tools remove` |
-| Reduce skill and plugin context | `run`, `loop` or `council` with `--minimal` or `--minimal-strict` (0.9.0 preview) |
+| Reduce skill and plugin context | `run`, `loop` or `council` with `--minimal` or `--minimal-strict` |
 | Send a short test prompt | `tools test` followed by space-separated profile IDs |
 | Manage groups | `groups add`, `groups list`, `groups remove` |
 
@@ -474,10 +476,10 @@ Run trusted executables in a trusted directory. A read-only agent can still read
 - Since v0.6.1, strict Amp profiles require a readable, regular settings file with a nonempty subset of the [bundled read-only tools](assets/amp-readonly-settings.json) and no other settings. Check `doctor` warnings. Custom profiles rely on the level you declare. Native local chat is marked enforced because it receives text.
 - Since v0.6.1, strict mode filters dry runs and checks both loop preparation phases. An ineligible `--discovery-tool` stops the run. A preset cannot weaken your configured policy. You can still override it with `--read-only`.
 - In v0.6.0, check the Amp settings file yourself. Dry runs show unfiltered tools and loop preparation skips eligibility checks. Use a trusted discovery profile or skip preparation with a non-preset file loop.
-- In the 0.9.0 preview, `council` always applies at least best-effort restrictions and respects a stricter configured policy. It stops if a required profile is ineligible. `doctor --group <name>` checks saved roles and includes an outside chair. The council checks the outside chair executable before sending prompts.
+- `council` always applies at least best-effort restrictions and respects a stricter configured policy. It stops if a required profile is ineligible. `doctor --group <name>` checks saved roles and includes an outside chair. The council checks the outside chair executable before sending prompts.
 - Through v0.8.0, child processes can inherit keys for several providers. Unset unrelated credentials. Exclude run directories from version control and redact reports before sharing them.
 
-**Account settings in the 0.9.0 preview**
+**Account settings since v0.9.0**
 
 Counselors scopes provider keys to the selected adapter. Codex and Claude use `CODEX_HOME` and `CLAUDE_CONFIG_DIR` respectively across discovery, compatibility checks and execution. Native `tools add-local` profiles use `OLLAMA_MODELS` or `LMSTUDIO_HOME` consistently for model discovery, probes and execution. Version and help checks omit API keys. Amp usage checks follow the selected executable. OpenCode uses the configured model prefix for OpenAI, Anthropic or Google keys. In `extraFlags`, supply one model selector. Both `["--model", "openai/demo"]` and `["--model=openai/demo"]` work, as do the corresponding `-m` forms. Replace the example with an available model. For other providers, configure authentication in OpenCode.
 
@@ -504,7 +506,7 @@ counselors upgrade --check
 counselors upgrade --dry-run
 ```
 
-In the 0.9.0 preview, Counselors locks the installation during the final version check and update. npm, pnpm and Yarn install the exact stable tag checked. The update stops if the installation changes during the release lookup. Package manager probes and installs omit the [provider account variables](src/core/provider-env.ts).
+Counselors locks the installation during the final version check and update. npm, pnpm and Yarn install the exact stable tag checked. The update stops if the installation changes during the release lookup. Package manager probes and installs omit the [provider account variables](src/core/provider-env.ts).
 
 Standalone upgrades check the downloaded binary’s checksum and run its version check in a staging directory. The current command stays available until a single atomic replacement. To switch a newer standalone build to the latest stable release, explicitly use `upgrade --allow-downgrade`. The separate `--force` option only overrides the install location check.
 
