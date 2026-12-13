@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Use spare prompt space for chair feedback while preserving the question, answer excerpts and anonymous review sample.
 - Keep interrupted responses out of saved votes and skip pending ballots once a vote fails. Preserve the winning answer’s formatting and hide review counts from final writers.
 - Recheck package installations under a lock and exclude provider account settings from manager commands. Close the interactive setup spinner on test failure.
 - Verify Grok aliases before spending calls. Apply OpenCode model selection consistently in restricted modes and preserve repeated members in overlapping groups regardless of order.

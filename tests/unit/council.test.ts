@@ -85,6 +85,81 @@ describe('blind council', () => {
     );
   });
 
+  it.each([
+    [
+      'multilingual comments',
+      [
+        'Докази 🐝 '.repeat(14),
+        'Переклад '.repeat(16),
+        'Точність '.repeat(14),
+        'Голос '.repeat(24),
+      ],
+      8192,
+    ],
+    [
+      'uneven escaped comments',
+      ['@"\\'.repeat(50), 'Good', 'Clear', 'OK'],
+      4096,
+    ],
+    [
+      'a small prompt at the minimum budget',
+      ['Good', 'Clear', 'Yes', 'OK'],
+      2048,
+    ],
+  ] as const)(
+    'reclaims space for %s without changing evidence',
+    (_, reasons, budget) => {
+      const ids = ['one', 'two', 'three', 'four'];
+      const ballots = assignments(ids).map(
+        ({ order }) =>
+          parseBallot(
+            JSON.stringify({
+              votes: order.map((author, i) => ({
+                id: 'ABC'[i],
+                scores: [9, 9, 9, 9],
+                why: reasons[ids.indexOf(author)],
+              })),
+            }),
+            order,
+            parseWeights(),
+          )!.votes,
+      );
+      const ranking = tally(ids, ballots);
+      const answers = new Map(ids.map((id) => [id, 'Текст 🐝']));
+      const build = (limit: number) =>
+        chairPrompt(ids, ranking, 'Питання', answers, ballots, limit);
+      const { text, context } = build(budget);
+      expect(context).toMatchObject({
+        questionTruncated: false,
+        truncated: [],
+        feedbackTruncated: [],
+      });
+      expect(context.usedBytes).toBe(Buffer.byteLength(text));
+      expect(context.usedBytes).toBeLessThanOrEqual(budget);
+      expect(text).not.toMatch(/@|\uFFFD/);
+      const reviews = text
+        .split('\n')
+        .filter((line) => line.startsWith('{"source":"Reviews'))
+        .map((line) => JSON.parse(line));
+      expect(reviews).toEqual(
+        reasons.map((why, i) => ({
+          source: `Reviews of ${'ABCD'[i]}`,
+          truncated: false,
+          excerpt: Array(3).fill(`90/100 — ${why.trim()}`).join('\n'),
+        })),
+      );
+      if (context.usedBytes > 2048) {
+        expect(build(context.usedBytes).text).toBe(text);
+        const tight = build(context.usedBytes - 1);
+        expect(tight.context.usedBytes).toBeLessThan(context.usedBytes);
+        expect(tight.context.feedbackTruncated.length).toBeGreaterThan(0);
+        expect(tight.text.split('\n').slice(-5)).toEqual(
+          text.split('\n').slice(-5),
+        );
+      }
+    },
+  );
+
   it('returns spare answer bytes to the chair question before clipping it', () => {
     const ids = ['one', 'two', 'three', 'four'];
     const ballots = assignments(ids).map(

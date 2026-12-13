@@ -389,7 +389,7 @@ Counselors launches a separate CLI process for each request. It does not forward
 
 `council` skips the normal inline review template. Each invocation gets a fresh temporary working directory and the adapter's restricted comparison settings. Include the relevant facts or code in your question. Global settings and custom wrappers can still affect the request. For a repository review, run `run` first and use `--from` to vote on the results.
 
-Each serialized ballot or final writer prompt fits within the smaller of `maxContextKb` and 8 KiB. The minimum setting is 2 KiB. Short answers leave more room for longer answers and the question. Each voter sees the same excerpt for a given author and the same question excerpt. The question and each answer may still be clipped for review. Check `context` in `council.json`. The original author prompts are sent in full. These byte limits cannot enforce a token budget.
+Each serialized ballot or final writer prompt fits within the smaller of `maxContextKb` and 8 KiB. The minimum setting is 2 KiB. Short answers leave more room for longer answers and the question. The chair uses any space left after that for additional reviewer comments, including in `--chair host` handoffs. Each voter sees the same excerpt for a given author and the same question excerpt. The question and each answer may still be clipped for review. Check `context` in `council.json`. The original author prompts are sent in full. These byte limits cannot enforce a token budget.
 
 ## Results and automation
 

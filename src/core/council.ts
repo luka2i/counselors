@@ -282,11 +282,10 @@ export function chairPrompt(
 ) {
   const room = Math.max(0, Math.min(budget - 2048, Math.floor(budget / 3)));
   const share = Math.floor(room / order.length) - 1;
-  const clipped: string[] = [];
   // Sample equally across authors. Retain every vote in the private tally.
   const samples = Math.min(...ranking.map((row) => row.count));
   const mixed = ranking.some((row) => row.count !== samples);
-  const feedback = order.flatMap((author, i) => {
+  const groups = order.map((author, i) => {
     const reviews = shuffle(ballots.flat().filter((v) => v.author === author));
     const comments = reviews.slice(0, samples).map((v) => {
       const reason = v.why.replace(/\s+/g, ' ');
@@ -294,25 +293,65 @@ export function chairPrompt(
       // with the aggregate, even when the sample counts match.
       return mixed ? reason : `${v.points / 10}/100 — ${reason}`;
     });
-    const record = reportRecord(
-      `Reviews of ${label(i)}`,
-      comments.join('\n'),
-      share,
-    );
-    if (reviews.length > samples || !record || record.truncated)
-      clipped.push(author);
-    return record ? [record.json] : [];
+    const source = `Reviews of ${label(i)}`;
+    const body = comments.join('\n');
+    return {
+      author,
+      source,
+      body,
+      sampled: reviews.length > samples,
+      record: reportRecord(source, body, share),
+    };
   });
+
+  // Fit the question and answers first using the original feedback allowance.
+  // Keep those exact excerpts and the same shuffled sample when adding detail.
   const instructions = finalInstructions(order, ranking);
-  const prompt = councilPrompt(
-    [instructions, ...feedback].join('\n'),
-    question,
-    order,
-    answers,
-    budget,
-  );
+  const prefix = () =>
+    [
+      instructions,
+      ...groups.flatMap(({ record }) => (record ? [record.json] : [])),
+    ].join('\n');
+  const initial = prefix();
+  const prompt = councilPrompt(initial, question, order, answers, budget);
+  let spare = budget - prompt.context.usedBytes;
+  if (spare > 0) {
+    // Include each JSON line's separator. Finish short groups first so any
+    // unused part of their share is available to the longer groups.
+    const bytes = (record: ReturnType<typeof reportRecord>) =>
+      record ? Buffer.byteLength(record.json) + 1 : 0;
+    const pending = groups
+      .filter((g) => !g.record || g.record.truncated)
+      .map((group) => {
+        const used = bytes(group.record);
+        const largest = reportRecord(
+          group.source,
+          group.body,
+          used + spare - 1,
+        );
+        return { group, used, largest, need: bytes(largest) - used };
+      })
+      .sort((a, b) => a.need - b.need);
+    for (const [i, { group, used, largest, need }] of pending.entries()) {
+      if (spare === 0) break;
+      const extra = Math.ceil(spare / (pending.length - i));
+      group.record =
+        need <= extra
+          ? largest
+          : reportRecord(group.source, group.body, used + extra - 1);
+      spare -= bytes(group.record) - used;
+    }
+  }
+  const text = prefix() + prompt.text.slice(initial.length);
+  const feedbackTruncated = groups
+    .filter((g) => g.sampled || !g.record || g.record.truncated)
+    .map((g) => g.author);
   return {
-    ...prompt,
-    context: { ...prompt.context, feedbackTruncated: clipped },
+    text,
+    context: {
+      ...prompt.context,
+      usedBytes: Buffer.byteLength(text),
+      feedbackTruncated,
+    },
   };
 }
