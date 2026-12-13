@@ -61,9 +61,18 @@ export function registerUpgradeCommand(program: Command): void {
     .description('Detect install method and upgrade counselors when possible')
     .option('--check', 'Only show install method/version details')
     .option('--dry-run', 'Show what would be done without upgrading')
+    .option(
+      '--allow-downgrade',
+      'Allow replacing a newer standalone binary with the latest stable version',
+    )
     .option('--force', 'Force standalone self-upgrade outside safe locations')
     .action(
-      async (opts: { check?: boolean; dryRun?: boolean; force?: boolean }) => {
+      async (opts: {
+        check?: boolean;
+        dryRun?: boolean;
+        force?: boolean;
+        allowDowngrade?: boolean;
+      }) => {
         const detection = detectInstallation();
 
         info('');
@@ -86,6 +95,11 @@ export function registerUpgradeCommand(program: Command): void {
             ? { ...detection, method: 'standalone' as const }
             : detection;
 
+        if (opts.allowDowngrade && effective.method !== 'standalone') {
+          error('--allow-downgrade is only supported for standalone binaries.');
+          process.exitCode = 1;
+          return;
+        }
         if (opts.dryRun) {
           info('Dry run — no changes will be made.');
           if (detection.method === 'unknown' && !opts.force) {
@@ -130,7 +144,10 @@ export function registerUpgradeCommand(program: Command): void {
         info(
           `Upgrading via ${METHOD_LABEL[effective.method] ?? effective.method}...`,
         );
-        const result = await performUpgrade(effective, { force: opts.force });
+        const result = await performUpgrade(effective, {
+          force: opts.force,
+          allowDowngrade: opts.allowDowngrade,
+        });
         if (!result.ok) {
           error(result.message);
           process.exitCode = 1;

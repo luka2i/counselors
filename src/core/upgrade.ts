@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import semver from 'semver';
 import { RELEASE_TARBALL, VERSION_TIMEOUT } from '../constants.js';
 import { findBinary, getBinaryVersion } from './discovery.js';
 
@@ -75,6 +76,7 @@ export interface UpgradeDeps {
 }
 
 export interface PerformUpgradeOptions {
+  allowDowngrade?: boolean;
   force?: boolean;
 }
 
@@ -419,15 +421,19 @@ export async function performUpgrade(
     try {
       const result = await upgradeStandaloneBinary(
         detection.binaryPath,
-        detection.installedVersion,
+        detection.installedVersion ??
+          extractVersion(getBinaryVersion(targetPath)),
         deps,
+        opts,
       );
       return {
         ok: true,
         method: detection.method,
         message: result.didUpgrade
-          ? `Upgraded standalone binary to ${result.version} (${result.assetName}).`
-          : `Already up to date (${result.version}).`,
+          ? `Installed standalone binary ${result.version} (${result.assetName}).`
+          : semver.gt(result.version, result.tag)
+            ? `Kept ${result.version}. The latest stable version is ${result.tag}. Use --allow-downgrade to switch.`
+            : `Already up to date (${result.version}).`,
       };
     } catch (e) {
       return {
@@ -453,6 +459,7 @@ export async function upgradeStandaloneBinary(
   binaryPath: string,
   installedVersion: string | null,
   deps: UpgradeDeps = {},
+  opts: PerformUpgradeOptions = {},
 ): Promise<StandaloneUpgradeResult> {
   const fetchFn = deps.fetchFn ?? fetch;
   const assetName = getStandaloneAssetName();
@@ -485,14 +492,20 @@ export async function upgradeStandaloneBinary(
   }
 
   const latestVersion = stripLeadingV(tag);
+  const current = installedVersion && stripLeadingV(installedVersion.trim());
+  if (!/^v?\d+\.\d+\.\d+$/.test(tag) || !semver.valid(latestVersion))
+    throw new Error(
+      'Expected a stable semantic version from the latest release.',
+    );
+  if (!current || !semver.valid(current))
+    throw new Error('Cannot verify the installed version. Reinstall manually.');
   const targetPath = resolveStandaloneTargetPath(binaryPath);
-
   if (
-    installedVersion &&
-    stripLeadingV(installedVersion.trim()) === latestVersion
+    semver.eq(current, latestVersion) ||
+    (!opts.allowDowngrade && semver.gt(current, latestVersion))
   ) {
     return {
-      version: latestVersion,
+      version: current,
       tag,
       assetName,
       targetPath,
@@ -572,7 +585,7 @@ export async function upgradeStandaloneBinary(
     try {
       renameSync(tempPath, targetPath);
       chmodSync(targetPath, 0o755);
-      validateExecutable(targetPath);
+      validateExecutable(targetPath, latestVersion);
 
       // Upgrade successful; remove backup.
       rmSync(backupPath, { force: true });
@@ -832,13 +845,15 @@ function ensureWritable(dir: string): void {
   }
 }
 
-function validateExecutable(path: string): void {
+function validateExecutable(path: string, expected: string): void {
   try {
-    execFileSync(path, ['--version'], {
+    const reported = execFileSync(path, ['--version'], {
       timeout: VERSION_TIMEOUT,
       stdio: ['pipe', 'pipe', 'pipe'],
       encoding: 'utf-8',
     });
+    if (stripLeadingV(reported.trim()) !== expected)
+      throw new Error(`Expected binary version ${expected}.`);
   } catch (e) {
     throw new Error(
       `Post-upgrade validation failed for ${path}: ${e instanceof Error ? e.message : String(e)}`,

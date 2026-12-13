@@ -62,6 +62,31 @@ function makeFetch(opts: {
 }
 
 describeStandalone('upgradeStandaloneBinary', () => {
+  it('requires explicit consent to install an older stable standalone binary', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'counselors-upgrade-'));
+    const target = join(dir, 'test');
+    const binaryBytes = Buffer.from('#!/bin/sh\necho 0.8.0\n');
+    const fetchFn = makeFetch({
+      tag: 'v0.8.0',
+      name: assetName!,
+      checksumText: `${sha256Hex(binaryBytes)}  ${assetName}\n`,
+      binaryBytes,
+    });
+    try {
+      writeFileSync(target, '#!/bin/sh\necho 0.9.0-dev.0\n', { mode: 0o755 });
+      const result = await upgradeStandaloneBinary(
+        target,
+        '0.9.0-dev.0',
+        { fetchFn },
+        { allowDowngrade: true },
+      );
+      expect(result.didUpgrade).toBe(true);
+      expect(readFileSync(target)).toEqual(binaryBytes);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('downloads, verifies checksum, replaces binary, and removes backup on success', async () => {
     const name = assetName!;
     const dir = mkdtempSync(join(tmpdir(), 'counselors-upgrade-'));
@@ -99,36 +124,44 @@ describeStandalone('upgradeStandaloneBinary', () => {
     }
   });
 
-  it('short-circuits when already on latest version (does not download assets)', async () => {
-    const name = assetName!;
-    const dir = mkdtempSync(join(tmpdir(), 'counselors-upgrade-'));
-    const targetPath = join(dir, 'counselors');
+  it.each([
+    ['9.9.9', 'v9.9.9'],
+    ['0.9.0-dev.0', 'v0.8.0'],
+    ['v0.10.0', 'v0.9.0'],
+  ])(
+    'keeps %s when the latest release is %s without downloading assets',
+    async (installed, tag) => {
+      const name = assetName!;
+      const dir = mkdtempSync(join(tmpdir(), 'counselors-upgrade-'));
+      const targetPath = join(dir, 'counselors');
 
-    const oldScript = '#!/bin/sh\necho "9.9.9"\n';
-    writeFileSync(targetPath, oldScript, { mode: 0o755 });
-    chmodSync(targetPath, 0o755);
+      const oldScript = '#!/bin/sh\necho "9.9.9"\n';
+      writeFileSync(targetPath, oldScript, { mode: 0o755 });
+      chmodSync(targetPath, 0o755);
 
-    const fetchFn = vi.fn(async (url: string) => {
-      if (url.includes('/releases/latest')) {
-        return new Response(JSON.stringify(makeRelease('v9.9.9', name)), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        });
-      }
-      throw new Error(`unexpected fetch: ${url}`);
-    });
-
-    try {
-      const result = await upgradeStandaloneBinary(targetPath, '9.9.9', {
-        fetchFn,
+      const fetchFn = vi.fn(async (url: string) => {
+        if (url.includes('/releases/latest')) {
+          return new Response(JSON.stringify(makeRelease(tag, name)), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
       });
-      expect(result.didUpgrade).toBe(false);
-      expect(fetchFn).toHaveBeenCalledTimes(1);
-      expect(readFileSync(targetPath, 'utf-8')).toBe(oldScript);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+
+      try {
+        const result = await upgradeStandaloneBinary(targetPath, installed, {
+          fetchFn,
+        });
+        expect(result.didUpgrade).toBe(false);
+        expect(result.version).toBe(installed.replace(/^v/, ''));
+        expect(fetchFn).toHaveBeenCalledTimes(1);
+        expect(readFileSync(targetPath, 'utf-8')).toBe(oldScript);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('fails on checksum mismatch without modifying the existing binary', async () => {
     const name = assetName!;
@@ -160,38 +193,40 @@ describeStandalone('upgradeStandaloneBinary', () => {
     }
   });
 
-  it('rolls back if the new binary fails post-upgrade validation', async () => {
-    const name = assetName!;
-    const dir = mkdtempSync(join(tmpdir(), 'counselors-upgrade-'));
-    const targetPath = join(dir, 'counselors');
+  it.each(['exit 1', 'echo "9.9.8"'])(
+    'rolls back when the new binary fails validation with %s',
+    async (response) => {
+      const name = assetName!;
+      const dir = mkdtempSync(join(tmpdir(), 'counselors-upgrade-'));
+      const targetPath = join(dir, 'counselors');
 
-    const oldScript =
-      '#!/bin/sh\nif [ "$1" = "--version" ]; then\n  echo "0.0.1"\n  exit 0\nfi\necho "ok"\n';
-    writeFileSync(targetPath, oldScript, { mode: 0o755 });
-    chmodSync(targetPath, 0o755);
+      const oldScript =
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then\n  echo "0.0.1"\n  exit 0\nfi\necho "ok"\n';
+      writeFileSync(targetPath, oldScript, { mode: 0o755 });
+      chmodSync(targetPath, 0o755);
 
-    const badScript =
-      '#!/bin/sh\nif [ "$1" = "--version" ]; then\n  exit 1\nfi\necho "ok"\n';
-    const badBytes = Buffer.from(badScript, 'utf-8');
-    const checksumText = `${sha256Hex(badBytes)}  ${name}\n`;
+      const badScript = `#!/bin/sh\n${response}\n`;
+      const badBytes = Buffer.from(badScript, 'utf-8');
+      const checksumText = `${sha256Hex(badBytes)}  ${name}\n`;
 
-    const fetchFn = makeFetch({
-      tag: 'v9.9.9',
-      name,
-      checksumText,
-      binaryBytes: badBytes,
-    });
+      const fetchFn = makeFetch({
+        tag: 'v9.9.9',
+        name,
+        checksumText,
+        binaryBytes: badBytes,
+      });
 
-    try {
-      await expect(
-        upgradeStandaloneBinary(targetPath, '0.0.1', { fetchFn }),
-      ).rejects.toThrow(/Post-upgrade validation failed/);
+      try {
+        await expect(
+          upgradeStandaloneBinary(targetPath, '0.0.1', { fetchFn }),
+        ).rejects.toThrow(/Post-upgrade validation failed/);
 
-      // Original binary should be restored.
-      expect(readFileSync(targetPath, 'utf-8')).toBe(oldScript);
-      expect(existsSync(`${targetPath}.bak`)).toBe(false);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+        // Original binary should be restored.
+        expect(readFileSync(targetPath, 'utf-8')).toBe(oldScript);
+        expect(existsSync(`${targetPath}.bak`)).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
