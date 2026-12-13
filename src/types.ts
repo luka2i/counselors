@@ -93,6 +93,7 @@ export interface Invocation {
 }
 
 export interface ExecResult {
+  interrupted?: boolean;
   outputTruncated?: boolean;
   stderrTruncated?: boolean;
   attempts?: number;

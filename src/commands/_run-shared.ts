@@ -113,6 +113,7 @@ export async function resolveTools(
 
   const groupToolIds: string[] = [];
   if (groupNames.length > 0) {
+    const selected = new Map<string, number>();
     for (const groupName of groupNames) {
       const ids = config.groups[groupName];
       if (!Object.hasOwn(config.groups, groupName) || !ids) {
@@ -123,6 +124,8 @@ export async function resolveTools(
         return null;
       }
 
+      // Preserve the largest multiplicity within any group, in either order.
+      const counts = new Map<string, number>();
       for (const id of ids) {
         if (!Object.hasOwn(config.tools, id)) {
           error(
@@ -131,12 +134,13 @@ export async function resolveTools(
           process.exitCode = 1;
           return null;
         }
+        const count = (counts.get(id) ?? 0) + 1;
+        counts.set(id, count);
+        if (count > (selected.get(id) ?? 0)) {
+          groupToolIds.push(id);
+          selected.set(id, count);
+        }
       }
-
-      // Shared members of different groups should incur just one call.
-      // Keep repeats within a group visible to council validation.
-      const prior = new Set(groupToolIds);
-      groupToolIds.push(...ids.filter((id) => !prior.has(id)));
     }
   }
 

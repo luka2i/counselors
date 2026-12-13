@@ -18,7 +18,7 @@ const cli = resolve('dist/cli.js');
 const ids = ['secret-red', 'secret-blue', 'secret-green', 'secret-gold'];
 let cwd: string;
 let log: string;
-function configure(failure = '', tied = false) {
+function configure(failure = '', tied = false, maxParallel = 2) {
   const tools = Object.fromEntries(
     [...ids, 'reviewer'].map((id, i) => [
       id,
@@ -34,9 +34,12 @@ function configure(failure = '', tied = false) {
       const text=fs.readFileSync(0,'utf8');
       const stage=text.startsWith('Judge each')?'vote':text.startsWith('Write one final')?'synthesis':'answer';
       fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({i:${i},stage,text,cwd:process.cwd(),files:fs.readdirSync('.')})+'\\n');
-      if(${i}===0 && stage===${JSON.stringify(failure)}) {
+      if(stage==='vote' && text.includes('Invalid ballot')) console.log('{"votes":[]}');
+      else if(${i}===0 && stage===${JSON.stringify(failure)}) {
         if(stage==='vote')console.log('{"votes":[]}');
         else process.exitCode=1;
+      }else if(stage==='answer' && text==='Keep indentation' && ${i}===3){
+        process.stdout.write('    choice 3\\r\\n    line two  \\r\\n');
       }else if(stage==='answer' && text==='Padded answer' && ${i}===3){
         console.log('choice 3'+' '.repeat(8400)+'final condition');
       }else if(stage==='answer' && text==='Short nonvoter' && ${i}!==3){
@@ -47,7 +50,7 @@ function configure(failure = '', tied = false) {
       else if(stage==='synthesis')console.log('Final judgment');
       else {
         const answers=text.split('\\n').filter(s=>s.startsWith('{"source":')).map(s=>JSON.parse(s)).slice(1);
-        const votes=answers.map(({source,excerpt})=>({id:source,scores:Array(4).fill(${tied} ? 6 : Number(excerpt[7])+4),why:'Evidence here'})).reverse();
+        const votes=answers.map(({source,excerpt})=>({id:source,scores:Array(4).fill(${tied} ? 6 : Number(excerpt.trimStart()[7])+4),why:'Evidence here'})).reverse();
         console.log(JSON.stringify({votes,...(text.includes('"synthesis":')?{synthesis:'Combined answer'}:{})}));
       }
     `,
@@ -59,7 +62,7 @@ function configure(failure = '', tied = false) {
     join(cwd, 'counselors', 'config.json'),
     JSON.stringify({
       version: 1,
-      defaults: { maxParallel: 2 },
+      defaults: { maxParallel },
       tools,
       groups: { top: ids },
     }),
@@ -166,7 +169,7 @@ describe('council CLI without inference services', () => {
       r.ranking.slice(1).every((row: { count: number }) => row.count === 2),
     ).toBe(true);
     expect(readFileSync(join(r.outputDir, 'synthesis.md'), 'utf8')).toBe(
-      'choice 3 @private.txt',
+      'choice 3 @private.txt\n',
     );
     expect(calls().map((e) => e.stage)).toEqual([
       'answer',
@@ -236,6 +239,70 @@ describe('council CLI without inference services', () => {
     expect(prompt).toContain('Reviews of A');
     expect(prompt).toContain('Question');
     expect(Buffer.byteLength(prompt)).toBe(h.handoff.context.usedBytes);
+    for (const text of [last.text, prompt]) {
+      expect(text).not.toMatch(/firsts|secret-|\/100 —/);
+      const reviews = text
+        .split('\n')
+        .filter((line) => line.startsWith('{"source":"Reviews'));
+      expect(
+        reviews.map((line) => JSON.parse(line).excerpt.split('\n').length),
+      ).toEqual([2, 2, 2, 2]);
+    }
+    expect(h.handoff.context.feedbackTruncated).toEqual([ids[3]]);
+    run(
+      '--from',
+      r.outputDir,
+      '--answer-only',
+      ids[3],
+      '--synthesize',
+      'reviewer',
+      '--max-calls',
+      '4',
+    );
+    expect(calls().at(-1)!.text).not.toMatch(/firsts|Reviews of|secret-/);
+  });
+
+  it('preserves significant whitespace in ballots and both consensus paths', () => {
+    const expected = '    choice 3\r\n    line two  \r\n';
+    const fresh = run(
+      'Keep indentation',
+      '--chair',
+      'host',
+      '--max-calls',
+      '8',
+    );
+    const saved = run(
+      '--from',
+      fresh.outputDir,
+      '--chair',
+      'host',
+      '--max-calls',
+      '4',
+    );
+    for (const result of [fresh, saved]) {
+      expect(result.consensus).toBe(ids[3]);
+      expect(readFileSync(join(result.outputDir, 'synthesis.md'))).toEqual(
+        Buffer.from(expected),
+      );
+    }
+    const ballots = calls().filter((c) => c.stage === 'vote' && c.i !== 3);
+    expect(ballots).toHaveLength(6);
+    for (const b of ballots) expect(b.text).toContain(JSON.stringify(expected));
+  });
+
+  it('skips queued votes after the first invalid ballot', () => {
+    configure('', false, 1);
+    const response = call('-g', 'top', '--max-calls', '8', 'Invalid ballot');
+    expect(response.status).toBe(1);
+    const result = JSON.parse(response.stdout);
+    expect(result).toMatchObject({ status: 'incomplete', launchedCalls: 5 });
+    expect(result.ranking).toBeUndefined();
+    expect(calls()).toHaveLength(5);
+    expect(
+      result.ballots.map(
+        (b: { report: { status: string } }) => b.report.status,
+      ),
+    ).toEqual(['error', 'skipped', 'skipped', 'skipped']);
   });
 
   it('uses short answers to fit a complete longer answer on every ballot', () => {
@@ -594,7 +661,7 @@ describe('council CLI without inference services', () => {
   ] as const)(
     'preserves original reports on %s failure without retries',
     (stage, count) => {
-      configure(stage);
+      configure(stage, false, 4);
       const result = call('-g', 'top', ...full);
       expect(result.status).toBe(1);
       expect(calls()).toHaveLength(count);

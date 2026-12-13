@@ -176,9 +176,12 @@ ${untrusted}`;
 }
 
 export function finalInstructions(order: string[], ranking: Ranking) {
+  // Different review counts would identify the answer-only authors.
+  const mixed = ranking.some((row) => row.count !== ranking[0].count);
   const scores = order.map((author, i) => {
     const row = ranking.find((r) => r.author === author)!;
-    return `${label(i)} rank ${row.rank}, score ${row.score}/100, firsts ${row.firsts}/${row.count}`;
+    const score = mixed ? Math.round(row.score) : row.score;
+    return `${label(i)} rank ${row.rank}, score ${score}/100`;
   });
   return `Write one final answer to Q in its language, under 200 words. Combine sound evidence, address disagreements and uncertainty. Votes are advisory, not proof. Do not change the tally.
 ${scores.join(' | ')}
@@ -280,16 +283,24 @@ export function chairPrompt(
   const room = Math.max(0, Math.min(budget - 2048, Math.floor(budget / 3)));
   const share = Math.floor(room / order.length) - 1;
   const clipped: string[] = [];
+  // Sample equally across authors. Retain every vote in the private tally.
+  const samples = Math.min(...ranking.map((row) => row.count));
+  const mixed = ranking.some((row) => row.count !== samples);
   const feedback = order.flatMap((author, i) => {
-    const comments = shuffle(
-      ballots.flat().filter((v) => v.author === author),
-    ).map((v) => `${v.points / 10}/100 — ${v.why}`);
+    const reviews = shuffle(ballots.flat().filter((v) => v.author === author));
+    const comments = reviews.slice(0, samples).map((v) => {
+      const reason = v.why.replace(/\s+/g, ' ');
+      // Individual scores could reveal a missing review by comparison
+      // with the aggregate, even when the sample counts match.
+      return mixed ? reason : `${v.points / 10}/100 — ${reason}`;
+    });
     const record = reportRecord(
       `Reviews of ${label(i)}`,
       comments.join('\n'),
       share,
     );
-    if (!record || record.truncated) clipped.push(author);
+    if (reviews.length > samples || !record || record.truncated)
+      clipped.push(author);
     return record ? [record.json] : [];
   });
   const instructions = finalInstructions(order, ranking);

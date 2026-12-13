@@ -19,10 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Limit inherited credentials to the selected provider. Custom wrappers that use API keys must list the required variable names under `passEnv` in their global profile.
 - Stop loops after failed or empty replies and record `outcome`. Skip final comparisons on incomplete loops. Require an exact `OK` response for connectivity tests.
-- Keep newer standalone binaries unless `--allow-downgrade` is explicit. Verify the installed version before discarding the backup. Mark preview drafts as prereleases.
+- Keep newer standalone binaries unless `--allow-downgrade` is explicit. Validate the staged binary before atomically replacing the installed command. Mark preview drafts as prereleases.
 
 ### Fixed
 
+- Keep interrupted responses out of saved votes and skip pending ballots once a vote fails. Preserve the winning answer’s formatting and hide review counts from final writers.
+- Recheck package installations under a lock and exclude provider account settings from manager commands. Close the interactive setup spinner on test failure.
+- Verify Grok aliases before spending calls. Apply OpenCode model selection consistently in restricted modes and preserve repeated members in overlapping groups regardless of order.
 - Check active council and comparison executables before dispatch. Honor explicit relative paths and avoid duplicate requests for shared group members.
 - Keep provider keys scoped during model checks, use the selected Amp executable for usage, recognize OpenCode model arguments with `=` and preserve native local account directories.
 - Budget peer ballots using the actual voters. Reject ambiguous saved questions and require `--allow-unverified` to vote on legacy runs without checksums.

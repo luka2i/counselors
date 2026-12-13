@@ -20,6 +20,18 @@ const permissions = JSON.stringify({
   external_directory: 'deny',
 });
 
+// Normalize model selectors before flag validation, help probes and key routing.
+export function openCodeFlags(flags: string[]) {
+  let selected = false;
+  return flags.flatMap((flag) => {
+    const match = /^(--model|-m)(?:=([\s\S]*))?$/.exec(flag);
+    if (!match) return [flag];
+    if (selected) throw new Error('OpenCode accepts only one model selector.');
+    selected = true;
+    return match[2] === undefined ? [flag] : [match[1], match[2]];
+  });
+}
+
 export class OpenCodeAdapter extends ReviewAgent {
   id = 'opencode';
   displayName = 'OpenCode';
@@ -44,20 +56,16 @@ export class OpenCodeAdapter extends ReviewAgent {
     return parsed;
   }
 
+  validateRestrictedFlags(flags: string[]) {
+    super.validateRestrictedFlags(openCodeFlags(flags));
+  }
+
   buildInvocation(req: RunRequest): Invocation {
-    const flags = this.flags(req);
+    const flags = openCodeFlags(this.flags(req));
     const index = flags.findIndex(
-      (flag) =>
-        flag === '-m' ||
-        flag === '--model' ||
-        flag.startsWith('--model=') ||
-        flag.startsWith('-m='),
+      (flag) => flag === '-m' || flag === '--model',
     );
-    const model = flags[index]?.includes('=')
-      ? flags[index].slice(flags[index].indexOf('=') + 1)
-      : index >= 0
-        ? flags[index + 1]
-        : undefined;
+    const model = index >= 0 ? flags[index + 1] : undefined;
     const provider = model?.split('/')[0] ?? '';
     const env = ['anthropic', 'openai', 'google'].includes(provider)
       ? providerEnv(provider)

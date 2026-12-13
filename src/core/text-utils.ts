@@ -8,6 +8,10 @@ export function countWords(text: string): number {
 // answer to a later phase as a complete success.
 export function captureStatus(result: ExecResult): Partial<ToolReport> {
   return {
+    ...(result.interrupted && {
+      status: 'error',
+      error: 'Interrupted before completion.',
+    }),
     ...(result.stderrTruncated && { stderrTruncated: true }),
     ...(result.outputTruncated && {
       outputTruncated: true,

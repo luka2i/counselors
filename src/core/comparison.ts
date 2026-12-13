@@ -34,8 +34,9 @@ export function reportRecord(
   budget: number,
   clipped = false,
 ) {
-  const full = text.trim();
-  if (!full || budget <= 0) return;
+  // Keep significant indentation and line endings in the evidence.
+  const full = text;
+  if (!full.trim() || budget <= 0) return;
   // Bound the UTF-8 conversion, never the original text used for consensus.
   // Even if the cut falls in whitespace, the missing suffix is evidence.
   const body = full.slice(0, budget);
@@ -55,7 +56,7 @@ export function reportRecord(
     );
     const size = Buffer.byteLength(json);
     if (size <= budget) {
-      if (excerpt) best = { json, truncated };
+      if (excerpt.trim()) best = { json, truncated };
       low = limit + 1;
     } else high = limit - 1;
     limit = Math.floor((low + high) / 2);

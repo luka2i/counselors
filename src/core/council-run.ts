@@ -123,7 +123,7 @@ export function savedAnswers(
         `Saved answer for ${id} has changed. Restore the original or start a new run.`,
       );
     if (!text.trim()) throw new Error(`Empty saved answer for ${id}.`);
-    answers.set(id, text.trim());
+    answers.set(id, text);
   }
   return { answers, question };
 }
@@ -293,7 +293,7 @@ export async function runCouncil(
         }
       },
       onReportText: (_, text) => {
-        body = text.trim();
+        if (text.trim()) body = text;
       },
     });
     if (report.status === 'success' && !body) {
@@ -354,11 +354,37 @@ export async function runCouncil(
       plan.voters,
     ),
   }));
+  // An incomplete vote cannot be ranked. Finish in-flight requests, but
+  // never spend a queued call once the outcome is already known.
+  let failedBallot = false;
   result.ballots = await Promise.all(
     prompts.map(({ judge, order, text, context }) =>
-      limit(async () => {
+      limit(async (): Promise<Ballot> => {
+        if (failedBallot || shutdown.signal.aborted) {
+          return {
+            judge,
+            order,
+            context,
+            report: {
+              toolId: judge,
+              status: 'skipped',
+              exitCode: 1,
+              durationMs: 0,
+              wordCount: 0,
+              outputFile: '',
+              stderrFile: '',
+              error: 'Voting stopped before launch.',
+            },
+          };
+        }
         const { report, body } = await invoke(judge, text, folder);
-        const ballot = parseBallot(body, order, weights, Boolean(plan.judge));
+        const ballot = parseBallot(
+          body.trim(),
+          order,
+          weights,
+          Boolean(plan.judge),
+        );
+        if (!ballot) failedBallot = true;
         if (!ballot && report.status === 'success') {
           report.status = 'error';
           report.error = 'Invalid or incomplete ballot.';

@@ -4,6 +4,7 @@ import {
   profileAdapter,
   resolveAdapter,
 } from '../adapters/index.js';
+import { openCodeFlags } from '../adapters/opencode.js';
 import type { Config, MinimalPlan, ToolConfig } from '../types.js';
 import { warn } from '../ui/logger.js';
 import { createMinimalProbe } from './cli-compatibility.js';
@@ -110,8 +111,9 @@ export function planMinimal(
         `Minimal mode does not support custom or legacy profile "${id}".`,
       );
     }
-    validateFlags(id, name, tool.extraFlags ?? []);
-    adapter.validateRestrictedFlags?.(tool.extraFlags ?? []);
+    const flags = tool.extraFlags ?? [];
+    validateFlags(id, name, name === 'opencode' ? openCodeFlags(flags) : flags);
+    adapter.validateRestrictedFlags?.(flags);
     const limitation = minimalLimitation(id, tool);
     if (limitation) {
       partial.push(id);

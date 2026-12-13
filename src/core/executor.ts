@@ -25,6 +25,8 @@ import { shutdown } from './timing.js';
 const EXIT_DELAY_MS = 3000;
 
 const activeChildren = new Set<ChildProcess>();
+// Some CLIs flush a partial answer and exit successfully on SIGTERM.
+const cancelled = new WeakSet<ChildProcess>();
 
 let sigintExitTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -38,6 +40,7 @@ function requestShutdown(): void {
   if (shutdown.signal.aborted) process.exit(1);
   shutdown.abort();
   process.exitCode = 1;
+  for (const child of activeChildren) cancelled.add(child);
   terminateActiveChildren('SIGTERM');
   // Loop mode can cancel the auto-exit to finish writing its manifests.
   // Escalate only for children that were active when interrupted.
@@ -304,7 +307,8 @@ export function execute(
     child.on('close', (code) => {
       stopTracking();
       resolve({
-        exitCode: code ?? 1,
+        exitCode: cancelled.has(child) ? 1 : (code ?? 1),
+        ...(cancelled.has(child) && { interrupted: true }),
         ...(stdout.clipped && { outputTruncated: true }),
         ...(stderr.clipped && { stderrTruncated: true }),
         stdout: stdout.finish(),

@@ -153,6 +153,11 @@ export function pinExecutables(config: Config, ids: string[]): Config {
     const binary = findBinary(tool.binary);
     if (!binary)
       throw new Error(`Profile "${id}" executable not found. No calls made.`);
+    if (
+      !tool.custom &&
+      ((tool.adapter ?? id) === 'grok' || tool.adapter === 'cursor')
+    )
+      verifyGrokAlias(binary, tool.adapter === 'cursor');
     tools[id] = { ...tool, binary: resolve(binary) };
   }
   return { ...config, tools };
@@ -289,6 +294,22 @@ export function grokProtocol(
   )
     return 'legacy-cursor';
   return null;
+}
+
+// Validate the same identity during preflight and again at dispatch.
+export function verifyGrokAlias(binary: string, cursorPreview = false) {
+  const alias = grokAlias(binary);
+  if (!alias) return 'grok';
+  const protocol = grokProtocol(
+    binary,
+    getBinaryVersion(binary),
+    cursorPreview,
+  );
+  if (!protocol)
+    throw new Error(
+      `Cannot verify ${alias} as unified Grok Build. Check ${alias} --version or configure grok.`,
+    );
+  return protocol;
 }
 
 /**

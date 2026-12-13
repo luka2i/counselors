@@ -1,9 +1,5 @@
 import { sanitizePath } from '../constants.js';
-import {
-  getBinaryVersion,
-  grokAlias,
-  grokProtocol,
-} from '../core/discovery.js';
+import { verifyGrokAlias } from '../core/discovery.js';
 import type {
   ExecResult,
   Invocation,
@@ -34,22 +30,11 @@ export class GrokAdapter extends ReviewAgent {
   buildInvocation(req: RunRequest): Invocation {
     const cmd = req.binary ?? 'grok';
     const flags = this.flags(req);
-    const alias = grokAlias(cmd);
-    // Recheck saved aliases. Installers can repoint them between setup and use.
-    if (alias) {
-      const protocol = grokProtocol(
-        cmd,
-        getBinaryVersion(cmd),
-        this.preview === 'cursor',
-      );
-      if (req.minimal && protocol === 'legacy-cursor')
+    // Installers can repoint saved aliases between preflight and use.
+    if (verifyGrokAlias(cmd, this.preview === 'cursor') === 'legacy-cursor') {
+      if (req.minimal)
         throw new Error('Minimal mode requires unified Grok Build.');
-      if (protocol === 'legacy-cursor')
-        return this.legacyInvocation(req, flags);
-      if (!protocol)
-        throw new Error(
-          `Cannot verify ${alias} as unified Grok Build. Check ${alias} --version or configure grok.`,
-        );
+      return this.legacyInvocation(req, flags);
     }
     const args = [...flags, '--output-format', 'plain'];
     const isolated = this.isIsolated(req);

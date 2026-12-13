@@ -185,6 +185,62 @@ console.log('OK');
     expect(read(events)).not.toContain('started');
   });
 
+  it.each(['--model=', '-m='])(
+    'normalizes OpenCode %s before validation, help checks and account routing',
+    (prefix) => {
+      const binary = join(cwd, 'opencode');
+      env.OPENAI_API_KEY = 'marker';
+      env.ANTHROPIC_API_KEY = 'other';
+      writeFileSync(
+        binary,
+        `#!/usr/bin/env node
+const args=process.argv.slice(2);
+if(args.includes('--help')) console.log('run --pure --model -m');
+else {
+  require('node:fs').appendFileSync(__dirname+'/events',JSON.stringify([args,!!process.env.OPENAI_API_KEY,!!process.env.ANTHROPIC_API_KEY])+'\\n');
+  console.log('OK');
+}
+`,
+        { mode: 0o700 },
+      );
+      const oc = {
+        binary,
+        adapter: 'opencode',
+        extraFlags: [`${prefix}openai/demo`],
+        readOnly: { level: 'bestEffort' },
+      };
+      setup({ oc, a: profile(), b: profile() });
+      expect(call('council', '-t', 'oc,a,b', '--dry-run', 'Q').status).toBe(0);
+      expect(call('tools', 'test', 'oc').status).toBe(0);
+      for (const mode of [[], ['--minimal']]) {
+        const response = call('run', '--json', '-t', 'oc', ...mode, 'Q');
+        expect(response.status, response.stderr).toBe(0);
+        expect(JSON.parse(response.stdout).tools[0].status).toBe('success');
+      }
+      const records = read(events)
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      expect(records).toEqual(
+        Array(3).fill([
+          ['run', '--pure', prefix.slice(0, -1), 'openai/demo'],
+          true,
+          false,
+        ]),
+      );
+      for (const extraFlags of [
+        [`${prefix}--trust`],
+        [`${prefix}openai/demo`, '--model', 'anthropic/demo'],
+      ]) {
+        setup({ oc: { ...oc, extraFlags }, a: profile(), b: profile() });
+        expect(
+          call('council', '-t', 'oc,a,b', '--max-calls', '6', 'Q').status,
+        ).toBe(1);
+      }
+      expect(read(events).trim().split('\n')).toHaveLength(3);
+    },
+  );
+
   it('only gives provider keys to the selected executable and adapter', () => {
     const bin = join(cwd, 'bin');
     mkdirSync(bin);
@@ -361,6 +417,66 @@ else console.log('1.0');
     });
   });
 
+  it.each(['first,repeat', 'repeat,first', 'repeat,again'])(
+    'preserves within-group multiplicity for %s',
+    (groups) => {
+      setup(
+        { a: profile(), b: profile(), c: profile() },
+        {
+          first: ['a', 'b'],
+          repeat: ['b', 'b', 'c'],
+          again: ['b', 'a', 'b'],
+        },
+      );
+      const args = ['-g', groups, '-f', 'input.md'];
+      expect(call('council', ...args, '--max-calls', '8').stderr).toContain(
+        'distinct profiles',
+      );
+      expect(existsSync(events)).toBe(false);
+      const result = call('run', ...args, '--json');
+      expect(
+        JSON.parse(result.stdout)
+          .tools.map((t: { toolId: string }) => t.toolId)
+          .sort(),
+      ).toEqual(['a', 'b', 'b__2', 'c']);
+    },
+  );
+
+  it('rejects repointed Grok aliases in all active roles before sending any prompt', () => {
+    const binary = join(cwd, 'agent');
+    writeFileSync(binary, '#!/bin/sh\necho "Different CLI 1.0.0"\n', {
+      mode: 0o700,
+    });
+    setup({
+      a: profile(),
+      b: profile(),
+      c: profile(),
+      d: profile(),
+      stale: { binary, adapter: 'grok', readOnly: { level: 'bestEffort' } },
+    });
+    for (const [mode, role] of [
+      ['council', '--judge'],
+      ['council', '--chair'],
+      ['council', '--synthesize'],
+      ['run', '--synthesize'],
+      ['loop', '--synthesize'],
+    ]) {
+      const r = call(
+        mode,
+        '-t',
+        'a,b,c,d',
+        role,
+        'stale',
+        ...(mode === 'council' ? ['--max-calls', '9'] : []),
+        '-f',
+        'input.md',
+      );
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('Cannot verify agent');
+    }
+    expect(existsSync(events)).toBe(false);
+  });
+
   it('preserves explicit repeats after the first overlap with a group', () => {
     setup(
       { a: profile(), b: profile(), c: profile() },
@@ -458,6 +574,67 @@ else console.log('1.0');
       ).toBe(path);
   });
 
+  it.each(['run', 'council'])(
+    'does not reuse partial responses from an interrupted %s even on exit 0',
+    async (mode) => {
+      const slow = profile(`
+      process.on('SIGTERM', () => { fs.writeSync(1, 'partial'); process.exit(0); });
+      fs.writeFileSync(events+'.ready','ready');
+      setTimeout(()=>{},9000);
+    `);
+      setup({ a: profile(), b: profile(), c: slow });
+      const child = spawn(
+        process.execPath,
+        [
+          cli,
+          mode,
+          '-t',
+          'a,b,c',
+          '-o',
+          'results',
+          ...(mode === 'council' ? ['--max-calls', '6'] : []),
+          'Question',
+        ],
+        { cwd, env, stdio: 'ignore' },
+      );
+      const closed = once(child, 'close');
+      try {
+        const root = join(cwd, 'results');
+        await waitFor(() => existsSync(`${events}.ready`));
+        const dir = join(root, readdirSync(root)[0]);
+        await waitFor(
+          () => existsSync(join(dir, 'a.md')) && existsSync(join(dir, 'b.md')),
+        );
+        child.kill('SIGINT');
+        expect((await closed)[0]).toBe(1);
+        const { tools } = JSON.parse(read(join(dir, 'run.json')));
+        expect(tools[0].status).toBe('success');
+        expect(tools[1].status).toBe('success');
+        expect(tools[2]).toMatchObject({
+          status: 'error',
+          error: 'Interrupted before completion.',
+        });
+        expect(tools[2].outputSha256).toBeUndefined();
+        expect(read(join(dir, 'c.md'))).toBe('partial');
+        const reuse = call(
+          'council',
+          '-t',
+          'a,b,c',
+          '--from',
+          dir,
+          '--max-calls',
+          '3',
+        );
+        expect(reuse.status).toBe(1);
+        expect(reuse.stderr).toContain('successful saved answer for c');
+        expect(read(events).trim().split('\n')).toHaveLength(3);
+      } finally {
+        if (child.exitCode === null) child.kill('SIGKILL');
+        await closed;
+      }
+    },
+  );
+
   it.each([
     ['SIGINT', 'answers', 3],
     ['SIGTERM', 'answers', 3],
@@ -517,6 +694,18 @@ else console.log('1.0');
           status: stage === 'synthesis' ? 'ranked' : 'incomplete',
           launchedCalls: count,
         });
+        if (stage !== 'answers') {
+          // Cancelling a later stage must not invalidate completed authors.
+          const preview = call(
+            'council',
+            '-t',
+            'a,b,c',
+            '--from',
+            dirname(manifest),
+            '--dry-run',
+          );
+          expect(preview.status, preview.stderr).toBe(0);
+        }
         for (const name of markers())
           expect(existsSync(read(join(cwd, name)))).toBe(false);
       } finally {
