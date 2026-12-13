@@ -18,8 +18,9 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import semver from 'semver';
 import { RELEASE_TARBALL, VERSION_TIMEOUT } from '../constants.js';
+import { warn } from '../ui/logger.js';
 import { findBinary, getBinaryVersion } from './discovery.js';
-import { diagnosticEnv } from './provider-env.js';
+import { accountKeys, diagnosticEnv } from './provider-env.js';
 
 export type InstallMethod =
   | 'homebrew'
@@ -360,6 +361,30 @@ export function detectInstallation(deps: UpgradeDeps = {}): InstallDetection {
   };
 }
 
+// The lock lives beside the selected executable, outside manager-owned
+// package contents. Hold it through the final version check and install.
+function withUpgradeLock<T>(target: string, install: (lock: string) => T): T {
+  const lock = `${target}.upgrade-lock`;
+  try {
+    mkdirSync(lock, { mode: 0o700 });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST')
+      throw new Error(
+        `Upgrade already in progress or interrupted. Check ${lock}. Confirm no updater is running and check for a previous binary before removing a stale lock.`,
+      );
+    throw e;
+  }
+  try {
+    return install(lock);
+  } finally {
+    try {
+      rmdirSync(lock);
+    } catch {
+      warn(`Could not remove upgrade lock. Check ${lock}.`);
+    }
+  }
+}
+
 export async function performUpgrade(
   detection: InstallDetection,
   opts: PerformUpgradeOptions = {},
@@ -400,12 +425,26 @@ export async function performUpgrade(
           : method === 'pnpm'
             ? ['add', '-g']
             : ['global', 'add'];
-      return runManagerUpgrade(
-        runCommand,
-        method,
-        detection[`${method}Path`] ?? method,
-        [...args, url],
-      );
+      const manager = detection[`${method}Path`];
+      if (!detection.binaryPath || !manager)
+        throw new Error(
+          'Cannot verify the installed command. Reinstall manually.',
+        );
+      return withUpgradeLock(detection.binaryPath, () => {
+        const now = detectInstallation(deps);
+        if (
+          now.method !== method ||
+          now.binaryPath !== detection.binaryPath ||
+          now.resolvedBinaryPath !== detection.resolvedBinaryPath ||
+          now[`${method}Path`] !== manager ||
+          (method === 'npm' && now.npmPrefix !== detection.npmPrefix) ||
+          now.installedVersion !== current
+        )
+          throw new Error(
+            'Installation changed during upgrade. Run upgrade again.',
+          );
+        return runManagerUpgrade(runCommand, method, manager, [...args, url]);
+      });
     } catch (e) {
       return {
         ok: false,
@@ -602,55 +641,37 @@ export async function upgradeStandaloneBinary(
   }
 
   ensureWritable(dirname(targetPath));
-  // Exclusive, same-filesystem staging directory. A competing upgrade can
-  // neither share our backup nor install over a changed target.
-  const lock = `${targetPath}.upgrade-lock`;
-  try {
-    mkdirSync(lock, { mode: 0o700 });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST')
-      throw new Error(
-        `Upgrade already in progress or interrupted. Check ${lock}.`,
-      );
-    throw e;
-  }
-  const tempPath = join(lock, 'new');
-  const backupPath = join(lock, 'previous');
-  try {
-    writeFileSync(tempPath, bytes, { mode: 0o755, flag: 'wx' });
-    chmodSync(tempPath, 0o755);
-    const unchanged = () => {
-      const now = lstatSync(targetPath, { bigint: true });
-      return (
-        resolveStandaloneTargetPath(binaryPath) === targetPath &&
-        now.dev === initial.dev &&
-        now.ino === initial.ino &&
-        now.ctimeNs === initial.ctimeNs &&
-        now.size === initial.size
-      );
-    };
-    if (
-      !unchanged() ||
-      extractVersion(getBinaryVersion(targetPath)) !== current ||
-      !unchanged()
-    )
-      throw new Error(
-        'Installed binary changed during upgrade. Run upgrade again.',
-      );
-    renameSync(targetPath, backupPath);
+  withUpgradeLock(targetPath, (lock) => {
+    const tempPath = join(lock, 'new');
     try {
+      writeFileSync(tempPath, bytes, { mode: 0o755, flag: 'wx' });
+      chmodSync(tempPath, 0o755);
+      // Validate off the live path. Until the single POSIX rename, even a
+      // hard interruption leaves the original executable available.
+      validateExecutable(tempPath, latestVersion);
+      const unchanged = () => {
+        const now = lstatSync(targetPath, { bigint: true });
+        return (
+          resolveStandaloneTargetPath(binaryPath) === targetPath &&
+          now.dev === initial.dev &&
+          now.ino === initial.ino &&
+          now.ctimeNs === initial.ctimeNs &&
+          now.size === initial.size
+        );
+      };
+      if (
+        !unchanged() ||
+        extractVersion(getBinaryVersion(targetPath)) !== current ||
+        !unchanged()
+      )
+        throw new Error(
+          'Installed binary changed during upgrade. Run upgrade again.',
+        );
       renameSync(tempPath, targetPath);
-      validateExecutable(targetPath, latestVersion);
-    } catch (e) {
-      // Atomic restore. Preserve the backup for recovery if the rename fails.
-      renameSync(backupPath, targetPath);
-      throw e;
+    } finally {
+      rmSync(tempPath, { force: true });
     }
-    rmSync(backupPath);
-  } finally {
-    rmSync(tempPath, { force: true });
-    if (!existsSync(backupPath)) rmdirSync(lock);
-  }
+  });
 
   return {
     version: latestVersion,
@@ -723,9 +744,21 @@ function normalizePath(path: string | null): string | null {
   return resolve(path).replace(/\\/g, '/');
 }
 
+// Preserve manager, registry and proxy settings while omitting provider
+// credentials and profile paths, including mixed-case Windows keys.
+function managerEnv() {
+  const excluded = new Set<string>(accountKeys);
+  return Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !excluded.has(key.toUpperCase()),
+    ),
+  );
+}
+
 function defaultCaptureCommand(cmd: string, args: string[]): CaptureResult {
   try {
     const stdout = execFileSync(cmd, args, {
+      env: managerEnv(),
       timeout: VERSION_TIMEOUT,
       stdio: ['pipe', 'pipe', 'pipe'],
       encoding: 'utf-8',
@@ -754,6 +787,7 @@ function defaultCaptureCommand(cmd: string, args: string[]): CaptureResult {
 
 function defaultRunCommand(cmd: string, args: string[]): RunResult {
   const result = spawnSync(cmd, args, {
+    env: managerEnv(),
     stdio: 'inherit',
   });
   if (result.error) {
@@ -894,7 +928,7 @@ function validateExecutable(path: string, expected: string): void {
       throw new Error(`Expected binary version ${expected}.`);
   } catch (e) {
     throw new Error(
-      `Post-upgrade validation failed for ${path}: ${e instanceof Error ? e.message : String(e)}`,
+      `Staged executable validation failed for ${path}: ${e instanceof Error ? e.message : String(e)}`,
     );
   }
 }

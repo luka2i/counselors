@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -139,7 +140,7 @@ describeStandalone('upgradeStandaloneBinary', () => {
     },
   );
 
-  it('downloads, verifies checksum, replaces binary, and removes backup on success', async () => {
+  it('downloads, verifies checksum, atomically replaces the binary and removes its lock', async () => {
     const name = assetName!;
     const dir = mkdtempSync(join(tmpdir(), 'counselors-upgrade-'));
     const targetPath = join(dir, 'counselors');
@@ -246,7 +247,7 @@ describeStandalone('upgradeStandaloneBinary', () => {
   });
 
   it.each(['exit 1', 'echo "9.9.8"'])(
-    'rolls back when the new binary fails validation with %s',
+    'leaves the live path untouched while staged validation fails with %s',
     async (response) => {
       const name = assetName!;
       const dir = mkdtempSync(join(tmpdir(), 'counselors-upgrade-'));
@@ -257,7 +258,14 @@ describeStandalone('upgradeStandaloneBinary', () => {
       writeFileSync(targetPath, oldScript, { mode: 0o755 });
       chmodSync(targetPath, 0o755);
 
-      const badScript = `#!/bin/sh\n${response}\n`;
+      const before = statSync(targetPath, { bigint: true });
+      const badScript = `#!/bin/sh
+dir=$(dirname "$0")
+case "$dir" in
+  */counselors.upgrade-lock) cat "$dir/../counselors" > "$dir/../live-script" ;;
+esac
+${response}
+`;
       const badBytes = Buffer.from(badScript, 'utf-8');
       const checksumText = `${sha256Hex(badBytes)}  ${name}\n`;
 
@@ -271,9 +279,13 @@ describeStandalone('upgradeStandaloneBinary', () => {
       try {
         await expect(
           upgradeStandaloneBinary(targetPath, '0.0.1', { fetchFn }),
-        ).rejects.toThrow(/Post-upgrade validation failed/);
+        ).rejects.toThrow(/Staged executable validation failed/);
 
-        // Original binary should be restored.
+        expect(readFileSync(join(dir, 'live-script'), 'utf8')).toBe(oldScript);
+        const after = statSync(targetPath, { bigint: true });
+        expect(after.ino).toBe(before.ino);
+        expect(after.ctimeNs).toBe(before.ctimeNs);
+        expect(existsSync(`${targetPath}.upgrade-lock`)).toBe(false);
         expect(readFileSync(targetPath, 'utf-8')).toBe(oldScript);
         expect(existsSync(`${targetPath}.bak`)).toBe(false);
       } finally {
