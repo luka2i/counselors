@@ -377,6 +377,91 @@ describe('dispatch', () => {
   });
 });
 
+it('skips Amp usage probes for every council stage but keeps ordinary cost tracking', async () => {
+  const { captureAmpUsage } = await import('../../src/core/executor.js');
+  const usage = vi.mocked(captureAmpUsage).mockClear();
+  const config = makeConfig({
+    member: {
+      adapter: 'amp',
+      binary: 'amp',
+      readOnly: { level: 'bestEffort' },
+    },
+  });
+  const options = {
+    config,
+    toolIds: ['member'],
+    promptContent: 'question',
+    outputDir: testDir,
+    readOnlyPolicy: 'bestEffort' as const,
+  };
+  const [report] = await dispatch({
+    ...options,
+    synthesis: true,
+    council: true,
+  });
+  expect(report.status).toBe('success');
+  expect(usage).not.toHaveBeenCalled();
+  usage.mockResolvedValueOnce('before').mockResolvedValueOnce('after');
+  await dispatch({
+    ...options,
+    cwd: testDir,
+    promptFilePath: join(testDir, 'prompt.md'),
+  });
+  expect(usage).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the previous error if minimal retry setup consumes the remaining time', async () => {
+  const { ClaudeAdapter } = await import('../../src/adapters/claude.js');
+  const { execute } = await import('../../src/core/executor.js');
+  const send = vi.mocked(execute).mockClear().mockResolvedValueOnce({
+    stdout: '',
+    stderr: 'HTTP 503',
+    exitCode: 1,
+    timedOut: false,
+    durationMs: 1,
+  });
+  const config = makeConfig({
+    claude: { binary: 'claude', readOnly: { level: 'enforced' }, timeout: 1 },
+  });
+  vi.useFakeTimers();
+  const original = ClaudeAdapter.prototype.buildInvocation;
+  const setup = vi
+    .spyOn(ClaudeAdapter.prototype, 'buildInvocation')
+    .mockImplementationOnce(original)
+    .mockImplementationOnce(function (
+      this: InstanceType<typeof ClaudeAdapter>,
+      req,
+    ) {
+      vi.setSystemTime(Date.now() + 1000);
+      return original.call(this, req);
+    });
+  try {
+    const pending = dispatch({
+      config,
+      toolIds: ['claude'],
+      minimal: true,
+      promptContent: 'question',
+      outputDir: testDir,
+      readOnlyPolicy: 'bestEffort',
+      cwd: testDir,
+      promptFilePath: 'prompt.md',
+      retry: { retries: 1, delayMs: 5 },
+    });
+    await vi.advanceTimersByTimeAsync(5);
+    const [report] = await pending;
+    expect(setup).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(report).toMatchObject({
+      attempts: 1,
+      status: 'error',
+      error: 'HTTP 503',
+    });
+  } finally {
+    setup.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 it('shares the comparison deadline with both Amp usage probes', async () => {
   const { captureAmpUsage } = await import('../../src/core/executor.js');
   const usage = vi.mocked(captureAmpUsage);
@@ -400,5 +485,8 @@ it('shares the comparison deadline with both Amp usage probes', async () => {
     synthesis: true,
   });
   expect(result[0].status).toBe('success');
-  expect(usage.mock.calls).toEqual([[deadlineMs], [deadlineMs]]);
+  expect(usage.mock.calls).toEqual([
+    ['amp', deadlineMs],
+    ['amp', deadlineMs],
+  ]);
 });

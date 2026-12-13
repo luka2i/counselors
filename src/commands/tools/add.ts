@@ -323,6 +323,7 @@ async function collectCustomConfig(
         readOnly: { level: readOnlyLevel },
         ...(useStdin ? { stdin: true } : {}),
         extraFlags,
+        adapter: 'custom',
         custom: true,
       };
       const updated = addToolToConfig(config, newId, toolConfig);
@@ -337,6 +338,7 @@ async function collectCustomConfig(
     readOnly: { level: readOnlyLevel },
     ...(useStdin ? { stdin: true } : {}),
     extraFlags,
+    adapter: 'custom',
     custom: true,
   };
 

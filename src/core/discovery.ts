@@ -14,15 +14,18 @@ import {
   dirname,
   isAbsolute,
   join,
+  resolve,
   win32,
 } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import {
+  checkReportNames,
   DISCOVERY_TIMEOUT,
   getExtendedSearchPaths,
   VERSION_TIMEOUT,
 } from '../constants.js';
-import type { DiscoveryResult } from '../types.js';
+import type { Config, DiscoveryResult } from '../types.js';
+import { diagnosticEnv } from './provider-env.js';
 
 const DEFAULT_WINDOWS_EXTENSIONS = ['.com', '.exe', '.bat', '.cmd'];
 
@@ -80,7 +83,13 @@ export function findBinary(command: string): string | null {
   // even if which/where is unavailable. Never substitute a different CLI.
   const accessMode =
     process.platform === 'win32' ? constants.F_OK : constants.X_OK;
-  if (isAbsolute(command)) {
+  if (!command.trim() || command.includes('\0')) return null;
+  if (
+    isAbsolute(command) ||
+    command.includes('/') ||
+    (process.platform === 'win32' && /[\\:]/.test(command))
+  ) {
+    command = resolve(command);
     for (const candidate of buildBinaryCandidatesForScan(
       dirname(command),
       basename(command),
@@ -98,6 +107,7 @@ export function findBinary(command: string): string | null {
   const lookupCmd = process.platform === 'win32' ? 'where' : 'which';
   try {
     const result = execFileSync(lookupCmd, [command], {
+      env: diagnosticEnv(),
       timeout: DISCOVERY_TIMEOUT,
       stdio: ['pipe', 'pipe', 'pipe'],
       encoding: 'utf-8',
@@ -131,6 +141,26 @@ export function findBinary(command: string): string | null {
   }
 
   return null;
+}
+
+// Bind each planned recipient to its checked executable before spending any
+// calls. Keep this selection local to the invocation, including for --from.
+export function pinExecutables(config: Config, ids: string[]): Config {
+  const tools = { ...config.tools };
+  for (const id of new Set(ids)) {
+    checkReportNames([id]);
+    const tool = tools[id];
+    const binary = findBinary(tool.binary);
+    if (!binary)
+      throw new Error(`Profile "${id}" executable not found. No calls made.`);
+    if (
+      !tool.custom &&
+      ((tool.adapter ?? id) === 'grok' || tool.adapter === 'cursor')
+    )
+      verifyGrokAlias(binary, tool.adapter === 'cursor');
+    tools[id] = { ...tool, binary: resolve(binary) };
+  }
+  return { ...config, tools };
 }
 
 /** Split PATH into normalized directories for stage-2 lookup fallback. */
@@ -266,22 +296,30 @@ export function grokProtocol(
   return null;
 }
 
+// Validate the same identity during preflight and again at dispatch.
+export function verifyGrokAlias(binary: string, cursorPreview = false) {
+  const alias = grokAlias(binary);
+  if (!alias) return 'grok';
+  const protocol = grokProtocol(
+    binary,
+    getBinaryVersion(binary),
+    cursorPreview,
+  );
+  if (!protocol)
+    throw new Error(
+      `Cannot verify ${alias} as unified Grok Build. Check ${alias} --version or configure grok.`,
+    );
+  return protocol;
+}
+
 /**
  * Get binary version via --version flag.
  */
-export function getBinaryVersion(binaryPath: string): string | null {
-  // Keep provider keys out of Grok discovery, including its shared aliases.
-  const env =
-    grokAlias(binaryPath) ||
-    /(?:^|[\\/])grok(?:\.(?:cmd|exe|bat|com))?$/i.test(binaryPath)
-      ? Object.fromEntries(
-          Object.entries(process.env).filter(([key]) =>
-            /^(PATH|PATHEXT|HOME|USERPROFILE|SystemRoot|ComSpec|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA)$/i.test(
-              key,
-            ),
-          ),
-        )
-      : undefined;
+export function getBinaryVersion(
+  binaryPath: string,
+  provider = '',
+): string | null {
+  const env = diagnosticEnv(provider);
   const result = crossSpawn.sync(binaryPath, ['--version'], {
     env,
     timeout: VERSION_TIMEOUT,
@@ -310,7 +348,7 @@ export function discoverTool(
   for (const cmd of commands) {
     const path = findBinary(cmd);
     if (path) {
-      const version = getBinaryVersion(path);
+      const version = getBinaryVersion(path, commands[0]);
       if (commands[0] === 'grok' && !grokProtocol(cmd, version)) continue;
       return { toolId: commands[0], found: true, path, version, command: cmd };
     }

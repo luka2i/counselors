@@ -1,6 +1,11 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { MAX_SLUG_LENGTH, RUN_MARKER } from '../constants.js';
+
+export function promptDigest(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
 
 function secondsTimestamp(): number {
   return Math.floor(Date.now() / 1000);

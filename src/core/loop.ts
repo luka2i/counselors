@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { Config, ReadOnlyLevel, RoundManifest } from '../types.js';
+import { truncateUtf8 } from './context.js';
 import type { ProgressEvent } from './dispatcher.js';
 import { dispatch } from './dispatcher.js';
 import { clearSigintExit } from './executor.js';
@@ -9,6 +10,7 @@ import { synthesize } from './synthesis.js';
 import { type RetryPolicy, waitForDelay } from './timing.js';
 
 export interface LoopOptions {
+  minimal?: boolean;
   retry?: RetryPolicy;
   roundDelayMs?: number;
   onRoundDelay?: (delayMs: number, round: number) => void;
@@ -33,7 +35,7 @@ export interface LoopOptions {
 
 export interface LoopResult {
   rounds: RoundManifest[];
-  outcome: 'completed' | 'aborted' | 'converged';
+  outcome: 'completed' | 'aborted' | 'converged' | 'incomplete';
 }
 
 const MAX_PRIOR_REPORT_REFS = 8;
@@ -63,7 +65,9 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
     onProgress,
   } = options;
 
-  const needsText = toolIds.some((id) => config.tools[id]?.inlinePriorOutputs);
+  const needsText =
+    options.minimal ||
+    toolIds.some((id) => config.tools[id]?.inlinePriorOutputs);
   const contextBytes =
     Math.max(0, Math.min(config.defaults.maxContextKb, 1024)) * 1024;
   const priorText: string[] = [];
@@ -120,33 +124,24 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       const roundDir = join(outputDir, `round-${round}`);
       mkdirSync(roundDir, { recursive: true });
 
-      // Build round prompt: augment with @file references for round 2+
-      let roundPrompt: string;
-      const priorRoundReportPaths = collectPriorOutputPaths(
-        outputDir,
-        completedRounds,
-      );
-
-      if (round > 1 && priorRoundReportPaths.length > 0) {
-        roundPrompt = augmentPromptWithPriorOutputs(
-          promptContent,
-          priorRoundReportPaths,
-        );
-      } else {
-        roundPrompt = promptContent;
-      }
-
-      // Write round prompt
       const roundPromptFile = resolve(roundDir, 'prompt.md');
-      safeWriteFile(roundPromptFile, roundPrompt);
+      const paths = options.minimal
+        ? []
+        : collectPriorOutputPaths(outputDir, completedRounds);
 
-      // Dispatch this round
       // Text-only providers cannot open @file references. Keep bounded excerpts of
       // actual responses in memory, without expanding paths supplied in prompts.
       const textOnlyPrompt = priorText.length
         ? `${promptContent}\n\nPrior round responses (review and refine):\n${priorText.join('\n')}`
         : promptContent;
+      const roundPrompt = options.minimal
+        ? textOnlyPrompt
+        : paths.length
+          ? augmentPromptWithPriorOutputs(promptContent, paths)
+          : promptContent;
+      safeWriteFile(roundPromptFile, roundPrompt);
       const reports = await dispatch({
+        minimal: options.minimal,
         retry: options.retry,
         deadlineMs: deadline,
         config,
@@ -160,9 +155,7 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
                 options.onReportText?.(id, text);
                 if (!needsText || !contextBytes) return;
                 const limit = Math.floor(contextBytes / MAX_PRIOR_REPORT_REFS);
-                const excerpt = Buffer.from(text)
-                  .subarray(0, limit)
-                  .toString('utf8');
+                const excerpt = truncateUtf8(text, limit);
                 priorText.push(`Round ${round}, ${id}:\n${excerpt}`);
                 if (priorText.length > MAX_PRIOR_REPORT_REFS) priorText.shift();
               }
@@ -198,19 +191,27 @@ export async function runLoop(options: LoopOptions): Promise<LoopResult> {
       completedRounds.push(roundManifest);
       onRoundComplete?.(round, roundManifest);
 
-      // Convergence detection: compare word count of this round vs previous
-      if (completedRounds.length >= 2) {
-        const prevWords = totalWordCount(
-          completedRounds[completedRounds.length - 2],
-        );
-        const curWords = totalWordCount(roundManifest);
-        if (prevWords > 0) {
-          const ratio = curWords / prevWords;
-          if (ratio < convergenceThreshold) {
-            outcome = 'converged';
-            onConvergence?.(round, ratio);
-            break;
-          }
+      if (aborted) break;
+      // A failed round provides no evidence of convergence. Stop before
+      // spending more calls on a task with incomplete prior responses.
+      if (
+        reports.length !== toolIds.length ||
+        reports.some((r) => r.status !== 'success' || !r.wordCount)
+      ) {
+        outcome = 'incomplete';
+        break;
+      }
+      const previous = completedRounds.at(-2);
+      if (
+        previous?.tools.every(({ toolId }) =>
+          reports.some((r) => r.toolId === toolId),
+        )
+      ) {
+        const ratio = totalWordCount(roundManifest) / totalWordCount(previous);
+        if (ratio < convergenceThreshold) {
+          outcome = 'converged';
+          onConvergence?.(round, ratio);
+          break;
         }
       }
     }

@@ -47,6 +47,25 @@ function makeReport(overrides: Partial<ToolReport> = {}): ToolReport {
 }
 
 describe('TerminalReporter phases', () => {
+  it.each(['discoveryStarted', 'promptWritingStarted'] as const)(
+    'stops rendering on a failed %s',
+    async (phase) => {
+      vi.useFakeTimers();
+      const reporter = await createReporter();
+      reporter[phase]('test');
+      const first = stderrOutput;
+      reporter.phasePidReported('test', 123);
+      const updated = stderrOutput.slice(first.length);
+      expect(updated.startsWith('\x1b[1A')).toBe(true);
+      expect(updated).toContain('PID 123');
+      reporter.executionFinished();
+      const last = stderrOutput;
+      vi.advanceTimersByTime(1000);
+      expect(stderrOutput).toBe(last);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
   it('shows spinner for discovery phase', async () => {
     vi.useFakeTimers();
     const r = await createReporter();

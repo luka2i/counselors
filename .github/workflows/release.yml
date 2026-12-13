@@ -44,5 +44,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(node -p "require('./package.json').version")
+          flags=()
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "v$version" release/* --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "Counselors $version" --draft --generate-notes
+            --target "$GITHUB_SHA" --title "Counselors $version" --draft --generate-notes "${flags[@]}"

@@ -1,4 +1,6 @@
 import { sanitizePath } from '../constants.js';
+import { nativeProvider } from '../core/model-catalog.js';
+import { providerEnv } from '../core/provider-env.js';
 import type {
   Invocation,
   ReadOnlyLevel,
@@ -39,6 +41,9 @@ export class CustomAdapter extends BaseAdapter {
     }
 
     const cmd = req.binary ?? this.config.binary;
+    const env = providerEnv(nativeProvider(this.config) ?? 'custom', {
+      passEnv: this.config.passEnv,
+    });
 
     if (this.config.stdin === true) {
       const host = this.config.ollamaHost;
@@ -47,13 +52,13 @@ export class CustomAdapter extends BaseAdapter {
         args,
         stdin: req.prompt,
         cwd: req.cwd,
-        ...(host ? { env: { OLLAMA_HOST: host } } : {}),
+        env: { ...env, ...(host && { OLLAMA_HOST: host }) },
       };
     }
 
     const instruction = `Read the file at ${sanitizePath(req.promptFilePath)} and follow the instructions within it.`;
     args.push(instruction);
 
-    return { cmd, args, cwd: req.cwd };
+    return { cmd, args, env, cwd: req.cwd };
   }
 }

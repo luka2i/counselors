@@ -1,3 +1,4 @@
+import { providerEnv } from '../core/provider-env.js';
 import type { Invocation, RunRequest } from '../types.js';
 import { BaseAdapter } from './base.js';
 
@@ -29,8 +30,9 @@ export class GeminiAdapter extends BaseAdapter {
       args.push(...req.extraFlags);
     }
 
-    if (req.synthesis) {
+    if (this.isIsolated(req)) {
       args.push('--extensions', '', '--policy', './comparison.toml');
+      if (req.minimal) args.push('--allowed-mcp-server-names', '');
     } else if (req.readOnlyPolicy !== 'none') {
       args.push(
         '--extensions',
@@ -55,8 +57,9 @@ export class GeminiAdapter extends BaseAdapter {
 
     return {
       cmd: req.binary ?? 'gemini',
+      env: providerEnv('gemini'),
       args,
-      stdin: prompt,
+      stdin: this.isIsolated(req) ? req.prompt : prompt,
       cwd: req.cwd,
     };
   }

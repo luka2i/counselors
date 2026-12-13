@@ -206,18 +206,18 @@ describe('createOutputDir', () => {
     expect(written).toBe('my prompt content');
   });
 
-  it('copies file when using --file outside base dir', () => {
+  it('writes the resolved question even if the source file changes before dispatch', () => {
     const config = makeConfig();
     config.defaults.outputDir = testDir;
 
     // Create a prompt file outside the base dir
     const externalFile = join(testDir, 'external-prompt.md');
-    writeFileSync(externalFile, 'file content here');
+    writeFileSync(externalFile, 'changed after resolving');
 
     const result = createOutputDir(
       { file: 'external-prompt.md' },
       'file-slug',
-      '',
+      'file content here',
       testDir,
       config,
     );
@@ -265,7 +265,7 @@ describe('createOutputDir', () => {
     const result = createOutputDir(
       { file: promptFile },
       'unused-slug',
-      '',
+      'existing prompt',
       '/',
       config,
     );
@@ -273,6 +273,26 @@ describe('createOutputDir', () => {
     // Should reuse the existing directory
     expect(result.outputDir).toBe(subDir);
     expect(result.promptFilePath).toBe(promptFile);
+  });
+
+  it('preserves previous reports when running a canonical prompt again', () => {
+    const config = makeConfig();
+    config.defaults.outputDir = testDir;
+    const old = join(testDir, 'old');
+    mkdirSync(old);
+    const source = join(old, 'prompt.md');
+    writeFileSync(source, 'same question');
+    writeFileSync(join(old, 'run.json'), 'previous report');
+    const next = createOutputDir(
+      { file: source },
+      'new',
+      'same question',
+      testDir,
+      config,
+    );
+    expect(next.outputDir).toBe(join(testDir, 'new'));
+    expect(readFileSync(next.promptFilePath, 'utf8')).toBe('same question');
+    expect(readFileSync(join(old, 'run.json'), 'utf8')).toBe('previous report');
   });
 
   it('resolvePrompt with --file appends --context', async () => {

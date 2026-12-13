@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { sanitizePath } from '../constants.js';
+import { providerEnv } from '../core/provider-env.js';
 import type {
   ExecResult,
   Invocation,
@@ -82,6 +83,7 @@ export class AntigravityAdapter extends BaseAdapter {
   }
 
   buildInvocation(req: RunRequest): Invocation {
+    const isolated = this.isIsolated(req);
     const instruction = `Read the file at ${sanitizePath(req.promptFilePath)} and follow the instructions within it.`;
     const args: string[] = [];
 
@@ -91,12 +93,12 @@ export class AntigravityAdapter extends BaseAdapter {
       '--settings',
       JSON.stringify({
         permissions: {
-          allow: req.synthesis
+          allow: isolated
             ? [`read_file(${req.promptFilePath})`]
             : [READ_ONLY_RULE],
-          ...(restricted
-            ? { deny: ['write_file(*)', 'command(*)', 'unsandboxed(*)'] }
-            : {}),
+          // The unsandboxed rule requires a Business or Enterprise plan.
+          // Deny commands directly and keep the session sandbox enabled.
+          ...(restricted ? { deny: ['write_file(*)', 'command(*)'] } : {}),
         },
       }),
     );
@@ -116,10 +118,15 @@ export class AntigravityAdapter extends BaseAdapter {
       args.push(...req.extraFlags);
     }
 
-    if (req.synthesis) args.push('--disable-slash-commands');
+    if (isolated) args.push('--disable-slash-commands');
     args.push('-p', instruction);
 
-    return { cmd: req.binary ?? 'agy', args, cwd: req.cwd };
+    return {
+      cmd: req.binary ?? 'agy',
+      env: providerEnv('antigravity'),
+      args,
+      cwd: req.cwd,
+    };
   }
 
   parseResult(result: ExecResult): Partial<ToolReport> {

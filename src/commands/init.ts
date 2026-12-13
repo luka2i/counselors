@@ -212,9 +212,11 @@ export function registerInitCommand(program: Command): void {
           const toolConfig = config.tools[id];
           const adapter = resolveAdapter(id, toolConfig);
           const spinner = createSpinner(`Testing ${id}...`).start();
-          const result = await executeTest(adapter, toolConfig, id);
-          spinner.stop();
-          testResults.push(result);
+          try {
+            testResults.push(await executeTest(adapter, toolConfig, id));
+          } finally {
+            spinner.stop();
+          }
         }
         info(formatTestResults(testResults));
       }

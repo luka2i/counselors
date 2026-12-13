@@ -1,9 +1,5 @@
 import { sanitizePath } from '../constants.js';
-import {
-  getBinaryVersion,
-  grokAlias,
-  grokProtocol,
-} from '../core/discovery.js';
+import { verifyGrokAlias } from '../core/discovery.js';
 import type {
   ExecResult,
   Invocation,
@@ -34,41 +30,34 @@ export class GrokAdapter extends ReviewAgent {
   buildInvocation(req: RunRequest): Invocation {
     const cmd = req.binary ?? 'grok';
     const flags = this.flags(req);
-    const alias = grokAlias(cmd);
-    // Recheck saved aliases. Installers can repoint them between setup and use.
-    if (alias) {
-      const protocol = grokProtocol(
-        cmd,
-        getBinaryVersion(cmd),
-        this.preview === 'cursor',
-      );
-      if (protocol === 'legacy-cursor')
-        return this.legacyInvocation(req, flags);
-      if (!protocol)
-        throw new Error(
-          `Cannot verify ${alias} as unified Grok Build. Check ${alias} --version or configure grok.`,
-        );
+    // Installers can repoint saved aliases between preflight and use.
+    if (verifyGrokAlias(cmd, this.preview === 'cursor') === 'legacy-cursor') {
+      if (req.minimal)
+        throw new Error('Minimal mode requires unified Grok Build.');
+      return this.legacyInvocation(req, flags);
     }
     const args = [...flags, '--output-format', 'plain'];
-    if (req.readOnlyPolicy !== 'none') {
+    const isolated = this.isIsolated(req);
+    if (req.readOnlyPolicy !== 'none' || isolated) {
       args.push(
         '--sandbox',
         'read-only',
         '--tools',
-        'Read,Grep,Glob',
+        isolated ? '' : 'Read,Grep,Glob',
         '--deny',
         'Edit',
         '--deny',
         'Write',
       );
     }
-    if (req.synthesis) {
-      args.push(
-        '--disable-web-search',
-        '--no-subagents',
-        '--disallowed-tools',
-        'Read,Grep,Glob',
-      );
+    if (req.council || req.minimal) args.push('--no-memory');
+    if (req.minimal) args.push('--verbatim');
+    if (isolated) {
+      // Start with an empty built-in allowlist. Permission rules use a
+      // different namespace from the IDs accepted by --disallowed-tools.
+      args.push('--disable-web-search', '--no-subagents');
+      for (const rule of ['Read', 'Grep', 'Bash', 'MCPTool(*)'])
+        args.push('--deny', rule);
     }
     if (req.promptFilePath) {
       args.push('--prompt-file', req.promptFilePath);
@@ -79,9 +68,26 @@ export class GrokAdapter extends ReviewAgent {
       cmd,
       args,
       cwd: req.cwd,
-      env: process.env.XAI_API_KEY
-        ? { XAI_API_KEY: process.env.XAI_API_KEY }
-        : undefined,
+      env:
+        req.minimal || process.env.XAI_API_KEY
+          ? {
+              ...(process.env.XAI_API_KEY && {
+                XAI_API_KEY: process.env.XAI_API_KEY,
+              }),
+              ...(req.minimal && {
+                GROK_CLAUDE_SKILLS_ENABLED: '0',
+                GROK_CURSOR_SKILLS_ENABLED: '0',
+                GROK_CLAUDE_HOOKS_ENABLED: '0',
+                GROK_CURSOR_HOOKS_ENABLED: '0',
+                GROK_CLAUDE_MCPS_ENABLED: '0',
+                GROK_CURSOR_MCPS_ENABLED: '0',
+                GROK_CLAUDE_RULES_ENABLED: '0',
+                GROK_CURSOR_RULES_ENABLED: '0',
+                GROK_CLAUDE_AGENTS_ENABLED: '0',
+                GROK_CURSOR_AGENTS_ENABLED: '0',
+              }),
+            }
+          : undefined,
     };
   }
 

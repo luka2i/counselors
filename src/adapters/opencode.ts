@@ -1,3 +1,4 @@
+import { providerEnv } from '../core/provider-env.js';
 import type {
   ExecResult,
   Invocation,
@@ -18,6 +19,18 @@ const permissions = JSON.stringify({
   edit: 'deny',
   external_directory: 'deny',
 });
+
+// Normalize model selectors before flag validation, help probes and key routing.
+export function openCodeFlags(flags: string[]) {
+  let selected = false;
+  return flags.flatMap((flag) => {
+    const match = /^(--model|-m)(?:=([\s\S]*))?$/.exec(flag);
+    if (!match) return [flag];
+    if (selected) throw new Error('OpenCode accepts only one model selector.');
+    selected = true;
+    return match[2] === undefined ? [flag] : [match[1], match[2]];
+  });
+}
 
 export class OpenCodeAdapter extends ReviewAgent {
   id = 'opencode';
@@ -43,19 +56,30 @@ export class OpenCodeAdapter extends ReviewAgent {
     return parsed;
   }
 
+  validateRestrictedFlags(flags: string[]) {
+    super.validateRestrictedFlags(openCodeFlags(flags));
+  }
+
   buildInvocation(req: RunRequest): Invocation {
-    const flags = this.flags(req);
+    const flags = openCodeFlags(this.flags(req));
+    const index = flags.findIndex(
+      (flag) => flag === '-m' || flag === '--model',
+    );
+    const model = index >= 0 ? flags[index + 1] : undefined;
+    const provider = model?.split('/')[0] ?? '';
+    const env = ['anthropic', 'openai', 'google'].includes(provider)
+      ? providerEnv(provider)
+      : {};
     const restricted = req.readOnlyPolicy !== 'none' || !req.promptFilePath;
+    if (this.isIsolated(req))
+      env.OPENCODE_PERMISSION = JSON.stringify({ '*': 'deny' });
+    else if (restricted) env.OPENCODE_PERMISSION = permissions;
     return {
       cmd: req.binary ?? 'opencode',
       args: ['run', '--pure', ...flags],
       stdin: req.prompt,
       cwd: req.cwd,
-      env: req.synthesis
-        ? { OPENCODE_PERMISSION: JSON.stringify({ '*': 'deny' }) }
-        : restricted
-          ? { OPENCODE_PERMISSION: permissions }
-          : undefined,
+      env: Object.keys(env).length ? env : undefined,
     };
   }
 }

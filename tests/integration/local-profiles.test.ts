@@ -29,7 +29,7 @@ beforeEach(() => {
     const binary = join(bin, name);
     writeFileSync(
       binary,
-      '#!/bin/sh\ncat >> seen-stdin\nprintf "OK native-response-marker\\n"\n',
+      '#!/bin/sh\ninput=$(cat)\necho "$input" >> seen-stdin\nif [ "$input" = "Reply with exactly: OK" ]; then echo OK; else echo "OK native-response-marker"; fi\n',
     );
     chmodSync(binary, 0o700);
   }

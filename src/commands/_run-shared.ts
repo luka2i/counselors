@@ -1,7 +1,7 @@
-import { copyFileSync, readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { isBuiltInTool, resolveAdapter } from '../adapters/index.js';
-import { RUN_MARKER } from '../constants.js';
+import { checkReportNames, RUN_MARKER } from '../constants.js';
 import {
   defaultToolIds,
   loadConfig,
@@ -32,7 +32,7 @@ export function expandDuplicateToolIds(
   config: Config,
 ): { toolIds: string[]; config: Config } {
   const used = new Set(Object.keys(config.tools));
-  const nextSuffix: Record<string, number> = {};
+  const nextSuffix: Record<string, number> = Object.create(null);
   let expandedTools: Config['tools'] | null = null;
 
   const expanded: string[] = [];
@@ -57,7 +57,8 @@ export function expandDuplicateToolIds(
     const baseConfig = config.tools[id];
     // Base tool existence is validated earlier; this is a defensive fallback.
     if (baseConfig) {
-      const needsAdapter = !baseConfig.adapter && isBuiltInTool(id);
+      const needsAdapter =
+        !baseConfig.custom && !baseConfig.adapter && isBuiltInTool(id);
       expandedTools[candidate] = needsAdapter
         ? { ...baseConfig, adapter: id }
         : baseConfig;
@@ -74,6 +75,7 @@ export function expandDuplicateToolIds(
 // ── Tool resolution ──
 
 export interface ToolOpts {
+  distinctProfiles?: boolean;
   synthesize?: string;
   tools?: string;
   group?: string;
@@ -93,19 +95,28 @@ export async function resolveTools(
   const projectConfig = loadProjectConfig(cwd);
   let config = mergeConfigs(globalConfig, projectConfig);
 
-  const groupNames = opts.group
-    ? opts.group
-        .split(',')
-        .map((g) => g.trim())
-        .filter(Boolean)
-    : [];
-  const explicitSelection = Boolean(opts.tools || groupNames.length > 0);
+  const selection = (name: 'tools' | 'group') => {
+    const value = opts[name];
+    if (value === undefined) return [];
+    const items = value
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (!items.length)
+      throw new Error(`Empty --${name} selection. Specify at least one ID.`);
+    return items;
+  };
+  const groupNames = selection('group');
+  const explicitToolIds = selection('tools');
+  const explicitSelection =
+    opts.tools !== undefined || opts.group !== undefined;
 
   const groupToolIds: string[] = [];
   if (groupNames.length > 0) {
+    const selected = new Map<string, number>();
     for (const groupName of groupNames) {
       const ids = config.groups[groupName];
-      if (!ids) {
+      if (!Object.hasOwn(config.groups, groupName) || !ids) {
         error(
           `Group "${groupName}" is not configured. Run "counselors groups list".`,
         );
@@ -113,33 +124,34 @@ export async function resolveTools(
         return null;
       }
 
+      // Preserve the largest multiplicity within any group, in either order.
+      const counts = new Map<string, number>();
       for (const id of ids) {
-        if (!config.tools[id]) {
+        if (!Object.hasOwn(config.tools, id)) {
           error(
             `Group "${groupName}" references tool "${id}", but it is not configured.`,
           );
           process.exitCode = 1;
           return null;
         }
+        const count = (counts.get(id) ?? 0) + 1;
+        counts.set(id, count);
+        if (count > (selected.get(id) ?? 0)) {
+          groupToolIds.push(id);
+          selected.set(id, count);
+        }
       }
-
-      groupToolIds.push(...ids);
     }
   }
-
-  const explicitToolIds = opts.tools
-    ? opts.tools
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean)
-    : [];
 
   let toolIds: string[];
   if (explicitSelection) {
     // Dedup tools that appear in both --group and --tools to avoid running twice.
     // Preserve intentional duplicates within --tools (handled by expandDuplicateToolIds).
     const groupSet = new Set(groupToolIds);
-    const dedupedExplicit = explicitToolIds.filter((id) => !groupSet.has(id));
+    const dedupedExplicit = explicitToolIds.filter(
+      (id) => !groupSet.delete(id),
+    );
     toolIds = [...groupToolIds, ...dedupedExplicit];
   } else {
     toolIds = defaultToolIds(config);
@@ -157,7 +169,7 @@ export async function resolveTools(
 
   // Validate all tools exist in config
   for (const id of toolIds) {
-    if (!config.tools[id]) {
+    if (!Object.hasOwn(config.tools, id)) {
       error(`Tool "${id}" not configured. Run "counselors tools add ${id}".`);
       process.exitCode = 1;
       return null;
@@ -186,9 +198,12 @@ export async function resolveTools(
     !Object.hasOwn(config.tools, opts.synthesize)
   )
     throw new Error('Choose a configured profile for --synthesize.');
+  if (opts.distinctProfiles && new Set(toolIds).size !== toolIds.length)
+    throw new Error('Council members must be distinct profiles.');
   // Expand duplicates (e.g. --tools claude,claude,claude)
   const expanded = expandDuplicateToolIds(toolIds, config);
   toolIds = expanded.toolIds;
+  checkReportNames(toolIds);
   config = expanded.config;
 
   return { toolIds, config };
@@ -212,6 +227,7 @@ const internalToCli = new Map(READ_ONLY_MAP.map(([c, i]) => [i, c]));
 export function resolveReadOnlyPolicy(
   readOnlyInput: string | undefined,
   config: Config,
+  minimal = false,
 ): ReadOnlyLevel | null {
   const input =
     readOnlyInput ??
@@ -225,12 +241,18 @@ export function resolveReadOnlyPolicy(
     process.exitCode = 1;
     return null;
   }
+  if (minimal && policy === 'none') {
+    if (readOnlyInput === 'off')
+      throw new Error('Minimal mode requires read-only dispatch.');
+    return 'bestEffort';
+  }
   return policy;
 }
 
 // ── Prompt resolution ──
 
 export interface PromptOpts extends ContextOptions {
+  minimal?: boolean;
   file?: string;
   enrichStdinPrompt?: boolean;
 }
@@ -275,7 +297,11 @@ export async function resolvePrompt(
   if (promptArg) {
     return {
       branchDiff,
-      promptContent: buildPrompt(promptArg, context),
+      promptContent: opts.minimal
+        ? context
+          ? `${promptArg}\n\n${context}`
+          : promptArg
+        : buildPrompt(promptArg, context),
       promptSource: 'inline',
       slug: generateSlug(promptArg),
     };
@@ -301,7 +327,7 @@ export async function resolvePrompt(
     return null;
   }
 
-  const enrichStdinPrompt = opts.enrichStdinPrompt ?? true;
+  const enrichStdinPrompt = opts.enrichStdinPrompt ?? !opts.minimal;
   return {
     branchDiff,
     promptContent: enrichStdinPrompt
@@ -321,8 +347,16 @@ export interface OutputDirResult {
   promptFilePath: string;
 }
 
+function claimOutputDir(dir: string) {
+  writeFileSync(resolve(dir, '.counselors-claimed'), '', {
+    flag: 'wx',
+    mode: 0o600,
+  });
+}
+
 export function createOutputDir(
   opts: {
+    prepareOnly?: boolean;
     file?: string;
     outputDir?: string;
     context?: string;
@@ -343,29 +377,33 @@ export function createOutputDir(
     const fileDir = dirname(absFile);
     const resolvedBase = resolve(cwd, baseDir);
 
-    // If the prompt file already lives inside a subdir of baseDir,
-    // reuse that directory instead of creating a duplicate.
+    // Only a fresh prompt directory may be reused. A different input file
+    // must never share reports with a stale prompt.md or a previous run.
     if (
       fileDir.startsWith(resolvedBase + sep) &&
       fileDir !== resolvedBase &&
-      // A fresh mkdir prompt can be reused. Never overwrite prior reports
-      // or follow an existing synthesis entry on a repeated comparison.
-      (!opts.synthesize ||
-        (basename(absFile) === 'prompt.md' &&
-          readdirSync(fileDir).every(
-            (name) => name === 'prompt.md' || name === RUN_MARKER,
-          )))
+      basename(absFile) === 'prompt.md' &&
+      lstatSync(fileDir).isDirectory() &&
+      lstatSync(absFile).isFile() &&
+      readdirSync(fileDir).every(
+        (name) => name === 'prompt.md' || name === RUN_MARKER,
+      ) &&
+      readFileSync(absFile, 'utf8') === promptContent
     ) {
-      return { outputDir: fileDir, promptFilePath: absFile };
+      try {
+        // Claim before dispatch. A second process may have seen the same empty
+        // directory. Leave this marker in place even after an interrupted run.
+        if (!opts.prepareOnly) claimOutputDir(fileDir);
+        return { outputDir: fileDir, promptFilePath: absFile };
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      }
     }
-    const outputDir = resolveOutputDir(baseDir, slug);
-    const promptFilePath = resolve(outputDir, 'prompt.md');
-    copyFileSync(absFile, promptFilePath);
-    return { outputDir, promptFilePath };
   }
 
   const outputDir = resolveOutputDir(baseDir, slug);
   const promptFilePath = resolve(outputDir, 'prompt.md');
+  if (!opts.prepareOnly) claimOutputDir(outputDir);
   safeWriteFile(promptFilePath, promptContent);
   return { outputDir, promptFilePath };
 }
@@ -379,12 +417,17 @@ export function buildDryRunInvocations(
   outputDir: string,
   readOnlyPolicy: ReadOnlyLevel,
   cwd: string,
+  minimal = false,
 ) {
-  const promptFilePath = resolve(outputDir, 'prompt.md');
+  if (minimal) cwd = '<isolated-workspace>';
+  const promptFilePath = minimal
+    ? '<isolated-workspace>/prompt.md'
+    : resolve(outputDir, 'prompt.md');
   return toolIds.map((id) => {
     const toolConfig = config.tools[id];
     const adapter = resolveAdapter(id, toolConfig);
     const inv = adapter.buildInvocation({
+      ...(minimal && { minimal: true }),
       prompt: promptContent,
       promptFilePath,
       toolId: id,

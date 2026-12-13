@@ -15,6 +15,27 @@ it('bounds the serialized record including JSON escapes and multibyte content', 
   expect(reportRecord('alpha', 'text', 1)).toBeUndefined();
 });
 
+it.each(['gemini', 'amp'])(
+  'sends council prompts to %s within their serialized byte limit',
+  (id) => {
+    const prompt = 'я'.repeat(4096);
+    const inv = getAdapter(id).buildInvocation({
+      synthesis: true,
+      council: true,
+      toolId: id,
+      prompt,
+      cwd: '/tmp',
+      outputDir: '/out',
+      timeout: 5,
+      promptFilePath: '/tmp/prompt.md',
+      readOnlyPolicy: 'bestEffort',
+      extraFlags: id === 'amp' ? ['-m', 'deep'] : [],
+    });
+    expect(inv.stdin).toBe(prompt);
+    expect(Buffer.byteLength(inv.stdin!)).toBe(8192);
+  },
+);
+
 it('disables extra tools where supported during comparison', () => {
   const req: RunRequest = {
     synthesis: true,
@@ -56,7 +77,14 @@ it('disables extra tools where supported during comparison', () => {
   expect(gemini.args).not.toContain('--allowed-tools');
   const grok = getAdapter('grok').buildInvocation(req);
   expect(grok.args).toContain('--disable-web-search');
-  expect(grok.args).toContain('--disallowed-tools');
+  expect(grok.args).not.toContain('--disallowed-tools');
+  expect(grok.args).toContain('--tools');
+  expect(grok.args[grok.args.indexOf('--tools') + 1]).toBe('');
+  expect(grok.args.join(' ')).toContain('--deny Read --deny Grep');
+  expect(
+    JSON.parse(agy.args[agy.args.indexOf('--settings') + 1]).permissions.deny,
+  ).toEqual(['write_file(*)', 'command(*)']);
+  expect(agy.args).toContain('--sandbox');
   const opencode = getAdapter('opencode').buildInvocation(req);
   expect(JSON.parse(opencode.env?.OPENCODE_PERMISSION ?? '{}')).toEqual({
     '*': 'deny',

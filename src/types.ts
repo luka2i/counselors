@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { localOllamaHost } from './core/ollama.js';
+import { accountKeys } from './core/provider-env.js';
 
 // ── Read-only levels ──
 
@@ -28,11 +29,18 @@ export const ToolConfigSchema = z.object({
   timeout: z.number().optional(),
   stdin: z.boolean().optional(),
   custom: z.boolean().optional(),
+  passEnv: z.array(z.enum(accountKeys)).optional(),
   optIn: z.boolean().optional(),
   inlinePriorOutputs: z.boolean().optional(),
 });
 
 export type ToolConfig = z.infer<typeof ToolConfigSchema>;
+
+const CouncilRolesSchema = z.strictObject({
+  chair: z.string().optional(),
+  answerOnly: z.array(z.string()).optional(),
+});
+export type CouncilRoles = z.infer<typeof CouncilRolesSchema>;
 
 export const ConfigSchema = z.object({
   version: z.literal(1),
@@ -49,13 +57,21 @@ export const ConfigSchema = z.object({
     .prefault({}),
   tools: z.record(z.string(), ToolConfigSchema).default({}),
   groups: z.record(z.string(), z.array(z.string())).default({}),
+  councils: z.record(z.string(), CouncilRolesSchema).optional(),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
 
 // ── Runtime types ──
 
+export interface MinimalPlan {
+  strict: boolean;
+  partial: string[];
+}
+
 export interface RunRequest {
+  minimal?: boolean;
+  council?: boolean;
   synthesis?: boolean;
   prompt: string;
   promptFilePath: string;
@@ -77,6 +93,9 @@ export interface Invocation {
 }
 
 export interface ExecResult {
+  interrupted?: boolean;
+  outputTruncated?: boolean;
+  stderrTruncated?: boolean;
   attempts?: number;
   exitCode: number;
   stdout: string;
@@ -96,6 +115,9 @@ export interface CostInfo {
 }
 
 export interface ToolReport {
+  outputTruncated?: boolean;
+  stderrTruncated?: boolean;
+  outputSha256?: string;
   attempts?: number;
   toolId: string;
   status: 'success' | 'error' | 'timeout' | 'skipped';
@@ -202,6 +224,8 @@ export interface SynthesisReport {
 }
 
 export interface RunManifest {
+  promptSha256?: string;
+  minimal?: MinimalPlan;
   synthesis?: SynthesisReport;
   branchDiff?: BranchDiff;
   timestamp: string;
@@ -212,6 +236,7 @@ export interface RunManifest {
   tools: ToolReport[];
   rounds?: RoundManifest[];
   totalRounds?: number;
+  outcome?: 'completed' | 'aborted' | 'converged' | 'incomplete';
   durationMs?: number;
   preset?: string;
 }

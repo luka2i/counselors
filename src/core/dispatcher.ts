@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import pLimit from 'p-limit';
-import { resolveAdapter } from '../adapters/index.js';
+import { profileAdapter, resolveAdapter } from '../adapters/index.js';
 import { sanitizeId } from '../constants.js';
 import type {
   Config,
@@ -15,8 +15,16 @@ import {
   execute,
 } from './executor.js';
 import { safeWriteFile } from './fs-utils.js';
+import { promptDigest } from './prompt-builder.js';
 import { eligibleToolIds } from './read-only.js';
-import { type RetryPolicy, shutdown, withRetries } from './timing.js';
+import { withReviewWorkspace } from './review-workspace.js';
+import { captureStatus } from './text-utils.js';
+import {
+  attemptTimeout,
+  type RetryPolicy,
+  shutdown,
+  withRetries,
+} from './timing.js';
 
 export interface ProgressEvent {
   toolId: string;
@@ -25,19 +33,24 @@ export interface ProgressEvent {
   pid?: number;
 }
 
-export interface DispatchOptions {
-  synthesis?: boolean;
+// Reviewers receive temporary paths instead of using the project workspace.
+export type DispatchOptions = DispatchSettings &
+  (
+    | { synthesis: true; cwd?: string; promptFilePath?: string }
+    | { synthesis?: false; cwd: string; promptFilePath: string }
+  );
+interface DispatchSettings {
+  minimal?: boolean;
+  council?: boolean;
   retry?: RetryPolicy;
   deadlineMs?: number;
   config: Config;
   toolIds: string[];
-  promptFilePath: string;
   promptContent: string;
   textOnlyPrompt?: string;
   onReportText?: (id: string, text: string) => void;
   outputDir: string;
   readOnlyPolicy: ReadOnlyLevel;
-  cwd: string;
   onProgress?: (event: ProgressEvent) => void;
 }
 
@@ -50,11 +63,9 @@ export async function dispatch(
   const {
     config,
     toolIds,
-    promptFilePath,
     promptContent,
     outputDir,
     readOnlyPolicy,
-    cwd,
     onProgress,
   } = options;
   const limit = pLimit(config.defaults.maxParallel);
@@ -65,62 +76,86 @@ export async function dispatch(
     limit(async (): Promise<ToolReport> => {
       const toolConfig = config.tools[id];
       const adapter = resolveAdapter(id, toolConfig);
+      const provider = profileAdapter(id, toolConfig);
 
       const toolTimeout = toolConfig.timeout ?? config.defaults.timeout;
       const toolTimeoutMs = toolTimeout * 1000;
 
-      const req: RunRequest = {
+      const req: Omit<RunRequest, 'cwd' | 'promptFilePath'> = {
+        ...(options.council ? { council: true } : {}),
         ...(options.synthesis ? { synthesis: true } : {}),
-        prompt: toolConfig.inlinePriorOutputs
-          ? (options.textOnlyPrompt ?? promptContent)
-          : promptContent,
-        promptFilePath,
+        ...(options.minimal ? { minimal: true } : {}),
+        prompt:
+          options.minimal || toolConfig.inlinePriorOutputs
+            ? (options.textOnlyPrompt ?? promptContent)
+            : promptContent,
         toolId: id,
         outputDir,
         readOnlyPolicy,
         timeout: toolTimeout,
-        cwd,
         binary: toolConfig.binary,
         extraFlags: toolConfig.extraFlags,
       };
 
-      // Amp cost tracking: capture usage before
-      const isAmp = (toolConfig.adapter ?? id) === 'amp';
+      // Usage probes run in the project with ordinary settings.
+      const isAmp = !options.minimal && !options.council && provider === 'amp';
       const comparisonDeadline = options.synthesis
         ? Math.min(options.deadlineMs ?? Infinity, Date.now() + toolTimeoutMs)
         : Infinity;
       const usageBefore = isAmp
-        ? await captureAmpUsage(comparisonDeadline)
+        ? await captureAmpUsage(toolConfig.binary, comparisonDeadline)
         : null;
 
-      const result = await withRetries(
-        id,
-        toolTimeoutMs,
-        options.retry,
-        (remaining) => {
-          // Check permissions after queueing and again after every backoff.
-          if (readOnlyPolicy === 'enforced') {
-            eligibleToolIds(config, [id], readOnlyPolicy);
-          }
-          const invocation = adapter.buildInvocation(req);
-          debug(`Dispatching ${id}`);
-          // Ordinary rounds may finish past --duration. The optional final
-          // comparison must fit into the remaining loop budget.
-          const timeout = options.synthesis
-            ? Math.min(remaining, comparisonDeadline - Date.now())
-            : remaining;
-          if (options.synthesis && (timeout <= 0 || shutdown.signal.aborted))
-            throw new Error('No time left for the comparison.');
-          return execute(invocation, timeout, (pid) => {
-            onProgress?.({ toolId: id, event: 'started', pid });
-          });
-        },
-        options.synthesis ? comparisonDeadline : options.deadlineMs,
-      );
+      const runAttempts = (workspace: RunRequest | 'fresh') =>
+        withRetries(
+          id,
+          toolTimeoutMs,
+          options.retry,
+          (remaining, retryDeadline) => {
+            // Check permissions after queueing and again after every backoff.
+            if (readOnlyPolicy === 'enforced') {
+              eligibleToolIds(config, [id], readOnlyPolicy);
+            }
+            const invoke = async (request: RunRequest) => {
+              const invocation = adapter.buildInvocation(request);
+              debug(`Dispatching ${id}`);
+              const left = attemptTimeout(remaining, retryDeadline);
+              if (left === undefined) return;
+              // Only the final comparison must finish inside --duration.
+              const timeout = Math.min(left, comparisonDeadline - Date.now());
+              if (
+                options.synthesis &&
+                (timeout <= 0 || shutdown.signal.aborted)
+              )
+                throw new Error('No time left for the comparison.');
+              return execute(invocation, timeout, (pid) => {
+                onProgress?.({ toolId: id, event: 'started', pid });
+              });
+            };
+            return workspace === 'fresh'
+              ? withReviewWorkspace(req, provider, invoke)
+              : invoke(workspace);
+          },
+          options.synthesis ? comparisonDeadline : options.deadlineMs,
+        );
+
+      // Normal comparisons share one workspace across retries. Attempts in minimal mode
+      // must never inherit files created by a previous CLI process.
+      const result = options.minimal
+        ? await runAttempts('fresh')
+        : options.synthesis
+          ? await withReviewWorkspace(req, provider, runAttempts)
+          : await runAttempts({
+              ...req,
+              cwd: options.cwd,
+              promptFilePath: options.promptFilePath,
+            });
 
       // Amp cost tracking: capture usage after
       const usageAfter =
-        isAmp && usageBefore ? await captureAmpUsage(comparisonDeadline) : null;
+        isAmp && usageBefore
+          ? await captureAmpUsage(toolConfig.binary, comparisonDeadline)
+          : null;
       const cost =
         isAmp && usageBefore && usageAfter
           ? computeAmpCostFromSnapshots(usageBefore, usageAfter)
@@ -139,7 +174,10 @@ export async function dispatch(
         safeWriteFile(statsFile, JSON.stringify({ cost }, null, 2));
       }
 
-      const parsed = adapter.parseResult?.(result) ?? {};
+      const parsed = {
+        ...adapter.parseResult?.(result),
+        ...captureStatus(result),
+      };
 
       const report: ToolReport = {
         toolId: id,
@@ -152,6 +190,9 @@ export async function dispatch(
         // Adapter-authoritative fields
         ...parsed,
         // Dispatcher-only fields (never overridden by adapter)
+        ...(parsed.status === 'success' && {
+          outputSha256: promptDigest(result.stdout),
+        }),
         outputFile,
         stderrFile,
         cost: cost ?? undefined,

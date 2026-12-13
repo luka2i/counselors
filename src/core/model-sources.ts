@@ -15,6 +15,7 @@ import stripAnsi from 'strip-ansi';
 import { z } from 'zod';
 import { cloudTag, localOllamaHost } from './ollama.js';
 import { killProcessGroup } from './process-group.js';
+import { diagnosticEnv, providerEnv } from './provider-env.js';
 
 const MAX_BYTES = 4 * 1024 * 1024;
 export const MAX_MODELS = 4096;
@@ -155,7 +156,9 @@ export function readCatalogFile(path: string, limit = MAX_BYTES): string {
     }
     if (fstatSync(fd).size !== stat.size)
       throw new Error('Catalog changed during read');
-    return buffer.toString('utf8');
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+      buffer,
+    );
   } finally {
     closeSync(fd);
   }
@@ -163,7 +166,8 @@ export function readCatalogFile(path: string, limit = MAX_BYTES): string {
 
 function claudeModels(): Source {
   const dir = join(
-    process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
+    providerEnv('claude', { probe: true }).CLAUDE_CONFIG_DIR ||
+      join(homedir(), '.claude'),
     'cache',
     'model-catalog',
   );
@@ -302,31 +306,14 @@ const commands: Record<string, string[]> = {
   lmstudio: ['ls', '--llm', '--json'],
 };
 
-// Model probes only receive the credentials for their own provider.
-const providerEnv: Record<string, string[]> = {
-  codex: ['CODEX_HOME', 'OPENAI_API_KEY', 'OPENAI_ORG_ID'],
-  amp: ['AMP_API_KEY'],
-  grok: ['XAI_API_KEY'],
-  ollama: ['OLLAMA_MODELS'],
-  lmstudio: ['LMSTUDIO_HOME'],
-};
-
 function listModels(
   provider: string,
   binary: string,
   ollamaHost?: string,
 ): Promise<string> {
-  const env: NodeJS.ProcessEnv = { NO_COLOR: '1' };
+  const env = { ...diagnosticEnv(provider), ...providerEnv(provider) };
   for (const [key, value] of Object.entries(process.env)) {
-    if (
-      /^(PATH|PATHEXT|HOME|USER|LANG|USERPROFILE|SystemRoot|WINDIR|ComSpec|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA|XDG_(CONFIG|DATA|CACHE|STATE)_HOME|HTTPS?_PROXY|NO_PROXY)$/i.test(
-        key,
-      ) ||
-      providerEnv[provider]?.includes(
-        process.platform === 'win32' ? key.toUpperCase() : key,
-      )
-    )
-      env[key] = value;
+    if (value && /^(HTTPS?_PROXY|NO_PROXY)$/i.test(key)) env[key] = value;
   }
   if (ollamaHost) env.OLLAMA_HOST = ollamaHost;
   // Stage-two discovery may find a launcher and its runtime outside PATH.
@@ -407,7 +394,8 @@ export async function readModels(
   } catch {
     if (provider === 'codex') {
       const path = join(
-        process.env.CODEX_HOME || join(homedir(), '.codex'),
+        providerEnv('codex', { probe: true }).CODEX_HOME ||
+          join(homedir(), '.codex'),
         'models_cache.json',
       );
       return {

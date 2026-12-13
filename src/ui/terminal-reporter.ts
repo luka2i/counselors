@@ -125,6 +125,10 @@ export class TerminalReporter implements Reporter {
   }
 
   executionFinished(): void {
+    if (this.phaseSpinner) {
+      this.stopPhaseSpinner();
+      return;
+    }
     this.executionActive = false;
     if (this.timer) {
       clearInterval(this.timer);
@@ -194,6 +198,7 @@ export class TerminalReporter implements Reporter {
       this.phaseFrame++;
       this.renderPhase();
     }, TICK_INTERVAL);
+    this.phaseSpinner.unref();
   }
 
   private stopPhaseSpinner(): void {
@@ -208,7 +213,7 @@ export class TerminalReporter implements Reporter {
   private renderPhase(): void {
     const spinner = SPINNER_FRAMES[this.phaseFrame % SPINNER_FRAMES.length];
     // Move up if we already rendered a phase line, then overwrite
-    if (this.phaseFrame > 0) {
+    if (this.phaseSpinner) {
       process.stderr.write('\x1b[1A');
     }
     process.stderr.write(`\x1b[K  ${spinner} ${this.phaseText}\n`);

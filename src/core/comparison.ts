@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveAdapter } from '../adapters/index.js';
 import { SAFE_ID_RE } from '../constants.js';
@@ -9,10 +8,10 @@ import type {
   RunManifest,
   SynthesisReport,
 } from '../types.js';
-import { warn } from '../ui/logger.js';
 import { formatComparisonDetails } from '../ui/output.js';
 import { stricterReadOnly } from './config.js';
 import { truncateUtf8 } from './context.js';
+import { pinExecutables } from './discovery.js';
 import { dispatch } from './dispatcher.js';
 import { safeWriteFile } from './fs-utils.js';
 import { eligibleToolIds } from './read-only.js';
@@ -35,8 +34,12 @@ export function reportRecord(
   budget: number,
   clipped = false,
 ) {
-  const body = text.trim();
-  if (!body || budget <= 0) return;
+  // Keep significant indentation and line endings in the evidence.
+  const full = text;
+  if (!full.trim() || budget <= 0) return;
+  // Bound the UTF-8 conversion, never the original text used for consensus.
+  // Even if the cut falls in whitespace, the missing suffix is evidence.
+  const body = full.slice(0, budget);
   let high = Math.min(Buffer.byteLength(body), budget);
   let low = 1;
   let best: { json: string; truncated: boolean } | undefined;
@@ -46,14 +49,14 @@ export function reportRecord(
   while (low <= high) {
     const excerpt = truncateUtf8(body, limit);
 
-    const truncated = clipped || excerpt !== body;
+    const truncated = clipped || excerpt !== full;
     const json = JSON.stringify({ source, truncated, excerpt }).replaceAll(
       '@',
       '\\u0040',
     );
     const size = Buffer.byteLength(json);
     if (size <= budget) {
-      if (excerpt) best = { json, truncated };
+      if (excerpt.trim()) best = { json, truncated };
       low = limit + 1;
     } else high = limit - 1;
     limit = Math.floor((low + high) / 2);
@@ -66,6 +69,7 @@ export function prepareComparison(
   config: Config,
   toolIds: string[],
   policy: ReadOnlyLevel,
+  minimal = false,
 ) {
   if (toolId === undefined) return;
   if (!SAFE_ID_RE.test(toolId) || !Object.hasOwn(config.tools, toolId))
@@ -77,6 +81,7 @@ export function prepareComparison(
   const tool = config.tools[toolId];
   const adapter = resolveAdapter(toolId, tool);
   adapter.validateRestrictedFlags?.(tool.extraFlags ?? []);
+  config = pinExecutables(config, [...toolIds, toolId]);
   const bytes = Math.floor(
     Math.max(0, Math.min(config.defaults.maxContextKb, 1024)) * 1024,
   );
@@ -87,6 +92,7 @@ export function prepareComparison(
   >();
   const description = `Final comparison by ${toolId} with excerpts of successful responses (additional model request if at least two qualify).`;
   return {
+    config,
     description,
     clear: () => records.clear(),
     capture: (id: string, text: string) => {
@@ -169,7 +175,7 @@ export function prepareComparison(
         return {
           ...meta,
           status: 'skipped',
-          reason: 'Review interrupted or duration exhausted.',
+          reason: 'Review incomplete, interrupted or duration exhausted.',
         };
       if (sources.length < 2)
         return {
@@ -181,36 +187,8 @@ export function prepareComparison(
       const promptContent = `${instruction}\n\n${lines.join('\n')}`;
       context.usedBytes = Buffer.byteLength(promptContent);
       context.remainingBytes = bytes - context.usedBytes;
-      let cwd: string | undefined;
-      let phase = 'prepare the temporary workspace';
+      let phase = 'prepare the output directory';
       try {
-        // Keep project files, previous reports and workspace instructions out
-        // of the working directory. Only pass this invocation's own prompt.
-        cwd = mkdtempSync(join(tmpdir(), 'counselors-comparison-'));
-        const promptFilePath = join(cwd, 'prompt.md');
-        writeFileSync(promptFilePath, promptContent, {
-          flag: 'wx',
-          mode: 0o600,
-        });
-        if (adapter.id === 'amp') {
-          writeFileSync(
-            join(cwd, 'comparison.json'),
-            JSON.stringify({
-              'amp.tools.disable': ['*'],
-              'amp.mcpPermissions': [
-                { matches: { command: '*' }, action: 'reject' },
-                { matches: { url: '*' }, action: 'reject' },
-              ],
-            }),
-            { flag: 'wx', mode: 0o600 },
-          );
-        } else if (adapter.id === 'gemini') {
-          writeFileSync(
-            join(cwd, 'comparison.toml'),
-            '[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n',
-            { flag: 'wx', mode: 0o600 },
-          );
-        }
         const folder = join(outputDir, 'synthesis');
         mkdirSync(folder, { mode: 0o700 });
         process.stderr.write(
@@ -220,14 +198,13 @@ export function prepareComparison(
         const [report] = await dispatch({
           config,
           toolIds: [toolId],
-          promptFilePath,
           promptContent,
           outputDir: folder,
-          cwd,
           readOnlyPolicy: policy,
           retry,
           deadlineMs,
           synthesis: true,
+          minimal,
         });
         if (
           !report.outputFile &&
@@ -261,14 +238,6 @@ export function prepareComparison(
           status: 'error',
           reason: `Could not ${phase} for comparison.`,
         };
-      } finally {
-        if (cwd) {
-          try {
-            rmSync(cwd, { recursive: true, force: true });
-          } catch {
-            warn('Could not remove the temporary comparison directory.');
-          }
-        }
       }
     },
   };

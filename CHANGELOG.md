@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.9.0
+
+### Added
+
+- Run `run`, `loop` and `council` with `--minimal` to isolate prompts and suppress skills and plugins where supported. Use `--minimal-strict` to stop before any model calls when a required profile has partial support. Loops with `--minimal` skip discovery and prompt writing.
+- Check minimal-mode CLI compatibility with `doctor --minimal` or `doctor --group <name> --minimal`. Both minimal modes check options and Codex features before sending any prompts.
+- Plan a `council` vote without spending quota. Approve a maximum number of CLI invocations with `--max-calls` or reuse a saved round with `--from`.
+- Collect blind peer scores in balanced random order, inspect the local tally and optionally ask a final writer for a synthesis. Use `--judge` for a single combined review.
+- Save a chair and answer-only members per group. Accept unanimous full-answer decisions locally, send unresolved votes to a designated chair or prepare a blind handoff with `--chair host`. Report actual CLI launches alongside the planned maximum.
+
+### Changed
+
+- Limit inherited credentials to the selected provider. Custom wrappers that use API keys must list the required variable names under `passEnv` in their global profile.
+- Stop loops after failed or empty replies and record `outcome`. Skip final comparisons on incomplete loops. Require an exact `OK` response for connectivity tests.
+- Keep newer standalone binaries unless `--allow-downgrade` is explicit. Validate the staged binary before atomically replacing the installed command. Mark preview drafts as prereleases.
+
+### Fixed
+
+- Use spare prompt space for chair feedback while preserving the question, answer excerpts and anonymous review sample.
+- Keep interrupted responses out of saved votes and skip pending ballots once a vote fails. Preserve the winning answer’s formatting and hide review counts from final writers.
+- Recheck package installations under a lock and exclude provider account settings from manager commands. Close the interactive setup spinner on test failure.
+- Verify Grok aliases before spending calls. Apply OpenCode model selection consistently in restricted modes and preserve repeated members in overlapping groups regardless of order.
+- Check active council and comparison executables before dispatch. Honor explicit relative paths and avoid duplicate requests for shared group members.
+- Keep provider keys scoped during model checks, use the selected Amp executable for usage, recognize OpenCode model arguments with `=` and preserve native local account directories.
+- Budget peer ballots using the actual voters. Reject ambiguous saved questions and require `--allow-unverified` to vote on legacy runs without checksums.
+- Allow reuse of complete answers up to 10 MiB, mark clipped output in reports and reject unusable filenames before launching tools.
+- Clear failed connectivity indicators and early PID redraws. Protect concurrent standalone upgrades and pin package manager updates to a checked stable release.
+- Reject blank selections and colliding report names before dispatch. Preserve repeated explicit IDs when a group already includes one occurrence. Reserve prepared prompt directories atomically.
+- Decode UTF-8 across pipe writes and enforce byte caps on stdout and stderr. Use the same Codex and Claude account directories for probes and execution. Honor declared custom adapter permissions even under a built-in name.
+- Reject blank discovery and prompt-writing output, stop terminal indicators on failure and avoid treating failed rounds as convergence.
+- Record each council launch before waiting for the batch, clean interrupted workspaces, verify saved answer checksums and redistribute unused ballot space among authors. Keep ordinary Gemini and Amp comparison prompts within budget.
+- Preserve the `none` chair mode when renaming profiles. Validate saved roles in group diagnostics and detect missing outside chairs before launching answers.
+- Preserve more of the original question in ballots and chair handoffs when answers leave space within the byte limit.
+- Restrict Grok tools during isolated requests without passing unsupported tool IDs.
+- Keep the Antigravity sandbox and command restrictions without requesting a plan-specific permission rule.
+- Keep new reports with the exact question used. Verify saved question checksums and reject ambiguous legacy inputs before voting.
+- Prevent clipped questions or answers from bypassing the chair, even when the excerpt ends in whitespace. Keep Gemini CLI and Amp council inputs within the serialized byte budget.
+- Count only started prompt processes and skip Amp usage queries during council sessions.
+- Dispatch the executable checked by minimal mode, verify Codex feature states and accept the same native model IDs as `tools add-local`.
+- Preserve complete UTF-8 characters in loop excerpts and recheck retry deadlines after setup.
+
 ## 0.8.0
 
 ### Added

@@ -1,20 +1,27 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Command } from 'commander';
-import { resolveAdapter } from '../adapters/index.js';
+import {
+  diagnosticProvider,
+  profileAdapter,
+  resolveAdapter,
+} from '../adapters/index.js';
 import {
   AMP_DEEP_SETTINGS_FILE,
   AMP_SETTINGS_FILE,
   CONFIG_FILE,
 } from '../constants.js';
 import { hasReadOnlyAmpSettings } from '../core/amp-utils.js';
+import { createMinimalProbe } from '../core/cli-compatibility.js';
 import { loadConfig } from '../core/config.js';
+import { councilRoles } from '../core/council-roles.js';
 import {
   findBinary,
   getBinaryVersion,
   grokProtocol,
 } from '../core/discovery.js';
 import { createModelCheck } from '../core/doctor-model.js';
+import { minimalLimitation, planMinimal } from '../core/minimal.js';
 import { detectInstallation } from '../core/upgrade.js';
 import type { DoctorCheck } from '../types.js';
 import { info } from '../ui/logger.js';
@@ -28,7 +35,12 @@ export function registerDoctorCommand(program: Command): void {
       '--group <name>',
       'Check only this group and look up its models without sending prompts',
     )
-    .action(async (opts: { group?: string }) => {
+    .option(
+      '--minimal',
+      'Probe minimal-mode CLI flags and Codex features without model prompts',
+    )
+    .action(async (opts: { group?: string; minimal?: boolean }) => {
+      const probe = createMinimalProbe();
       const checks: DoctorCheck[] = [];
 
       // Check config file
@@ -76,6 +88,26 @@ export function registerDoctorCommand(program: Command): void {
             Object.hasOwn(config.tools, id),
           )
         : Object.keys(config.tools);
+      for (const [name, roles] of Object.entries(config.councils ?? {})) {
+        if (scoped && name !== group) continue;
+        const label = `group "${name}": council`;
+        try {
+          const { chair } = councilRoles(config, groups[name] ?? [], {}, roles);
+          if (chair && chair !== 'host' && !toolIds.includes(chair))
+            toolIds.push(chair);
+          checks.push({
+            name: label,
+            status: 'pass',
+            message: `Chair: ${chair ?? 'none'}`,
+          });
+        } catch (e) {
+          checks.push({
+            name: label,
+            status: 'fail',
+            message: e instanceof Error ? e.message : 'Invalid council roles.',
+          });
+        }
+      }
       const checkModel = createModelCheck();
       const versions = new Map<string, string | null>();
       if (!scoped && toolIds.length === 0) {
@@ -108,12 +140,14 @@ export function registerDoctorCommand(program: Command): void {
         }
 
         // Version check
-        if (!versions.has(binaryPath))
-          versions.set(binaryPath, getBinaryVersion(binaryPath));
-        const version = versions.get(binaryPath) ?? null;
+        const provider = diagnosticProvider(id, toolConfig);
+        const key = JSON.stringify([binaryPath, provider]);
+        if (!versions.has(key))
+          versions.set(key, getBinaryVersion(binaryPath, provider));
+        const version = versions.get(key) ?? null;
         const adapter = resolveAdapter(id, toolConfig);
         const protocol =
-          adapter.id === 'grok'
+          provider === 'grok'
             ? grokProtocol(binaryPath, version, toolConfig.adapter === 'cursor')
             : 'standard';
         if (!protocol) {
@@ -137,13 +171,29 @@ export function registerDoctorCommand(program: Command): void {
           });
         }
 
+        if (opts.minimal) {
+          const name = `${id}: minimal`;
+          try {
+            const plan = planMinimal(config, [id], { minimal: true });
+            probe(id, toolConfig);
+            checks.push({
+              name,
+              status: plan?.partial.length ? 'warn' : 'pass',
+              message: plan?.partial.length
+                ? `Partial support. ${minimalLimitation(id, toolConfig)}`
+                : 'CLI controls available for --minimal-strict.',
+            });
+          } catch (e) {
+            checks.push({
+              name,
+              status: 'fail',
+              message: e instanceof Error ? e.message : 'CLI probe failed.',
+            });
+          }
+        }
+
         if (scoped && protocol && protocol !== 'legacy-cursor') {
-          const result = await checkModel(
-            id,
-            toolConfig,
-            adapter.id,
-            binaryPath,
-          );
+          const result = await checkModel(id, toolConfig, provider, binaryPath);
           if (result) checks.push(result);
         }
 
@@ -166,7 +216,7 @@ export function registerDoctorCommand(program: Command): void {
 
       // Check amp settings files if any amp-based tool is configured
       const hasAmp = toolIds.some(
-        (id) => (config.tools[id].adapter ?? id) === 'amp',
+        (id) => profileAdapter(id, config.tools[id]) === 'amp',
       );
       if (hasAmp) {
         if (hasReadOnlyAmpSettings()) {

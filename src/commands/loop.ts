@@ -7,6 +7,11 @@ import { stricterReadOnly } from '../core/config.js';
 import { reviewContext } from '../core/context.js';
 import { describeBranch } from '../core/git-diff.js';
 import { runLoop } from '../core/loop.js';
+import {
+  type MinimalOptions,
+  minimalFlags,
+  prepareMinimal,
+} from '../core/minimal.js';
 import { generateSlug } from '../core/prompt-builder.js';
 import { writePrompt } from '../core/prompt-writer.js';
 import { eligibleToolIds } from '../core/read-only.js';
@@ -38,8 +43,7 @@ function withExecutionBoilerplate(promptContent: string): string {
 }
 
 export function registerLoopCommand(program: Command): void {
-  const loopCmd = program
-    .command('loop [prompt]')
+  const loopCmd = minimalFlags(program.command('loop [prompt]'))
     .description(
       'Multi-round dispatch — tools (agents) iterate, seeing prior outputs each round',
     )
@@ -102,7 +106,7 @@ export function registerLoopCommand(program: Command): void {
   loopCmd.action(
     async (
       promptArg: string | undefined,
-      opts: {
+      opts: MinimalOptions & {
         file?: string;
         tools?: string;
         group?: string;
@@ -154,10 +158,13 @@ export function registerLoopCommand(program: Command): void {
       // Resolve tools
       const resolved = await resolveTools(opts, cwd);
       if (!resolved) return;
-      const { config } = resolved;
 
       // Resolve read-only policy
-      let readOnlyPolicy = resolveReadOnlyPolicy(opts.readOnly, config);
+      let readOnlyPolicy = resolveReadOnlyPolicy(
+        opts.readOnly,
+        resolved.config,
+        opts.minimal || opts.minimalStrict,
+      );
       if (!readOnlyPolicy) return;
 
       // Parse rounds and duration
@@ -200,6 +207,13 @@ export function registerLoopCommand(program: Command): void {
         return;
       }
 
+      if (
+        (opts.minimal || opts.minimalStrict) &&
+        (opts.preset || opts.discoveryTool)
+      )
+        throw new Error(
+          'Loops with --minimal use supplied text only. Omit --preset and --discovery-tool.',
+        );
       // Resolve preset
       let preset: PresetDefinition | undefined;
 
@@ -226,14 +240,25 @@ export function registerLoopCommand(program: Command): void {
         }
       }
 
-      const toolIds = eligibleToolIds(config, resolved.toolIds, readOnlyPolicy);
-
-      const comparison = prepareComparison(
-        opts.synthesize,
-        config,
-        toolIds,
+      const toolIds = eligibleToolIds(
+        resolved.config,
+        resolved.toolIds,
         readOnlyPolicy,
       );
+
+      const { minimal, config: prepared } = prepareMinimal(
+        resolved.config,
+        [...(opts.minimalStrict ? resolved.toolIds : toolIds), opts.synthesize],
+        opts,
+      );
+      const comparison = prepareComparison(
+        opts.synthesize,
+        prepared,
+        toolIds,
+        readOnlyPolicy,
+        Boolean(minimal),
+      );
+      const config = comparison?.config ?? prepared;
 
       // Attach context after any prompt-writing phase so it cannot be lost.
       const review = reviewContext(cwd, opts, config.defaults.maxContextKb);
@@ -295,6 +320,7 @@ export function registerLoopCommand(program: Command): void {
             });
             repoContext = discovery.repoContext;
           } catch (e) {
+            reporter.executionFinished();
             error(
               `Discovery failed: ${e instanceof Error ? e.message : String(e)}`,
             );
@@ -323,6 +349,7 @@ export function registerLoopCommand(program: Command): void {
             });
             generatedPrompt = result.generatedPrompt;
           } catch (e) {
+            reporter.executionFinished();
             error(
               `Prompt writing failed: ${e instanceof Error ? e.message : String(e)}`,
             );
@@ -339,6 +366,7 @@ export function registerLoopCommand(program: Command): void {
           {
             file: opts.file,
             enrichStdinPrompt: false,
+            minimal: Boolean(minimal),
           },
           cwd,
           config,
@@ -349,7 +377,9 @@ export function registerLoopCommand(program: Command): void {
         slug = prompt.slug;
 
         const shouldEnhanceInline =
-          promptSource === 'inline' && opts.inlineEnhancement !== false;
+          promptSource === 'inline' &&
+          !minimal &&
+          opts.inlineEnhancement !== false;
         if (shouldEnhanceInline) {
           const discoveryToolId = getDiscoveryToolId();
           if (!discoveryToolId) return;
@@ -375,6 +405,7 @@ export function registerLoopCommand(program: Command): void {
               });
               repoContext = discovery.repoContext;
             } catch (e) {
+              reporter.executionFinished();
               error(
                 `Discovery failed: ${e instanceof Error ? e.message : String(e)}`,
               );
@@ -402,6 +433,7 @@ export function registerLoopCommand(program: Command): void {
               });
               generatedPrompt = result.generatedPrompt;
             } catch (e) {
+              reporter.executionFinished();
               error(
                 `Prompt writing failed: ${e instanceof Error ? e.message : String(e)}`,
               );
@@ -415,8 +447,7 @@ export function registerLoopCommand(program: Command): void {
       }
 
       if (review.text) promptContent += `\n\n## Context\n\n${review.text}`;
-      // Always include execution boilerplate regardless of prompt source.
-      promptContent = withExecutionBoilerplate(promptContent);
+      if (!minimal) promptContent = withExecutionBoilerplate(promptContent);
 
       if (!slug) slug = generateSlug('loop');
 
@@ -431,6 +462,7 @@ export function registerLoopCommand(program: Command): void {
           dryOutputDir,
           readOnlyPolicy,
           cwd,
+          Boolean(minimal),
         );
         info(formatDryRun(invocations));
         if (comparison) info(comparison.description);
@@ -471,6 +503,7 @@ export function registerLoopCommand(program: Command): void {
 
       try {
         const loopResult = await runLoop({
+          minimal: Boolean(minimal),
           reserveComparison: !!comparison,
           onReportText: comparison?.capture,
           retry,
@@ -519,6 +552,7 @@ export function registerLoopCommand(program: Command): void {
 
         // Build manifest
         const manifest: RunManifest = {
+          minimal,
           timestamp: new Date().toISOString(),
           slug,
           prompt: promptLabel,
@@ -526,6 +560,7 @@ export function registerLoopCommand(program: Command): void {
           readOnlyPolicy,
           branchDiff: review.branchDiff,
           tools: allReports,
+          outcome: loopResult.outcome,
           rounds: loopResult.rounds,
           totalRounds: loopResult.rounds.length,
           durationMs: Date.now() - runStart,
@@ -539,7 +574,8 @@ export function registerLoopCommand(program: Command): void {
           comparison,
           retry,
           durationMs === undefined ? Infinity : runStart + durationMs,
-          loopResult.outcome === 'aborted',
+          loopResult.outcome === 'aborted' ||
+            loopResult.outcome === 'incomplete',
         );
 
         reporter.printSummary(manifest, { json: opts.json });

@@ -1,5 +1,3 @@
-import { basename } from 'node:path';
-import { isBuiltInTool } from '../adapters/index.js';
 import type { DoctorCheck, ToolConfig } from '../types.js';
 import { findBinary } from './discovery.js';
 import { localProviders } from './model-catalog.js';
@@ -29,15 +27,8 @@ export function createModelCheck() {
     let binary: string | null = path;
     let provider = adapter;
     let model = flag(args, '-m', '--model');
-    if (tool.custom || tool.adapter === 'custom' || !isBuiltInTool(adapter)) {
-      // Limit custom binary discovery to the two native add-local layouts.
-      const command = basename(path)
-        .replace(/\.(cmd|exe|bat|com)$/i, '')
-        .toLowerCase();
-      if (!tool.inlinePriorOutputs || !tool.stdin) return;
-      if (command === 'ollama' && args[0] === 'run') provider = 'ollama';
-      else if (command === 'lms' && args[0] === 'chat') provider = 'lmstudio';
-      else return;
+    if (adapter === 'custom') return;
+    if (adapter === 'ollama' || adapter === 'lmstudio') {
       model = args[1];
     } else if (adapter === 'codex' && args.includes('--oss')) {
       const local = localProviders.find(

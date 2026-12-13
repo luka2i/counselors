@@ -5,6 +5,44 @@ import { describe, expect, it } from 'vitest';
 import { execute } from '../../src/core/executor.js';
 
 describe('execute', () => {
+  it('decodes split Cyrillic and emoji independently on both pipes', async () => {
+    const result = await execute(
+      {
+        cmd: process.execPath,
+        args: [
+          '-e',
+          `
+      const b=Buffer.from('Їжак 🦔');
+      process.stdout.write(b.subarray(0,1));
+      process.stderr.write(b.subarray(0,-2));
+      setTimeout(()=>{
+        process.stdout.write(b.subarray(1));
+        process.stderr.write(b.subarray(-2));
+      },75);
+    `,
+        ],
+        cwd: process.cwd(),
+      },
+      5000,
+    );
+    expect(result.stdout).toBe('Їжак 🦔');
+    expect(result.stderr).toBe(result.stdout);
+  });
+  it('counts raw bytes and discards only the unfinished code point at the limit', async () => {
+    const result = await execute(
+      {
+        cmd: process.execPath,
+        args: ['-e', `process.stdout.write('Ї'.repeat(5*1024*1024-1)+'🦔')`],
+        cwd: process.cwd(),
+      },
+      10000,
+    );
+    const [body, marker] = result.stdout.split('\n');
+    expect(Buffer.byteLength(body)).toBe(10 * 1024 * 1024 - 2);
+    expect(body.endsWith('Ї')).toBe(true);
+    expect(marker).toMatch(/truncated/);
+  });
+
   it('captures stdout', async () => {
     const result = await execute(
       {
@@ -228,9 +266,9 @@ describe('execute', () => {
     expect(spawnedPid).toBeGreaterThan(0);
   });
 
-  it('calls onSpawn for missing binary', async () => {
+  it('only signals a launch when a process actually starts', async () => {
     let called = false;
-    let spawnedPid: number | undefined = 999;
+    let spawnedPid: number | undefined;
     await execute(
       {
         cmd: 'nonexistent-binary-xyz',
@@ -244,14 +282,9 @@ describe('execute', () => {
       },
     );
 
-    expect(called).toBe(true);
-    // On POSIX, pid is undefined for missing binaries.
-    // On Windows, cross-spawn routes through cmd.exe so a real PID exists.
-    if (process.platform === 'win32') {
-      expect(spawnedPid).toBeTypeOf('number');
-    } else {
-      expect(spawnedPid).toBeUndefined();
-    }
+    // On Windows cross-spawn may start cmd.exe before detecting ENOENT.
+    if (process.platform !== 'win32') expect(called).toBe(false);
+    if (called) expect(spawnedPid).toBeGreaterThan(0);
   });
 
   it('handles missing binary', async () => {
@@ -422,7 +455,7 @@ describe('execute', () => {
     expect(result.stdout).toBe('allowed');
   });
 
-  it('passes API key env vars through to child processes', async () => {
+  it('does not pass provider API keys to an unscoped child', async () => {
     process.env.ANTHROPIC_API_KEY = 'test-anthropic-key';
     process.env.OPENAI_API_KEY = 'test-openai-key';
     process.env.GEMINI_API_KEY = 'test-gemini-key';
@@ -439,9 +472,7 @@ describe('execute', () => {
         5000,
       );
 
-      expect(result.stdout).toBe(
-        'test-anthropic-key,test-openai-key,test-gemini-key',
-      );
+      expect(result.stdout).toBe(',,');
     } finally {
       delete process.env.ANTHROPIC_API_KEY;
       delete process.env.OPENAI_API_KEY;
@@ -553,6 +584,8 @@ describe('execute', () => {
 
     // Should be capped near 10MB + truncation marker
     expect(result.stdout.length).toBeLessThan(11 * 1024 * 1024);
+    expect(result.outputTruncated).toBe(true);
+    expect(result.stderrTruncated).toBeUndefined();
     expect(result.stdout).toContain('[output truncated at 10MB]');
   });
 

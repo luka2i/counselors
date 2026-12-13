@@ -1,4 +1,5 @@
 import { sanitizePath } from '../constants.js';
+import { providerEnv } from '../core/provider-env.js';
 import type { Invocation, RunRequest } from '../types.js';
 import { BaseAdapter } from './base.js';
 
@@ -28,6 +29,7 @@ export class CodexAdapter extends BaseAdapter {
   }));
 
   buildInvocation(req: RunRequest): Invocation {
+    const isolated = this.isIsolated(req);
     const instruction = `Read the file at ${sanitizePath(req.promptFilePath)} and follow the instructions within it.`;
     const args = ['exec'];
 
@@ -38,7 +40,7 @@ export class CodexAdapter extends BaseAdapter {
     const local = req.extraFlags?.includes('--oss');
     args.push(
       '-c',
-      local || req.synthesis ? 'web_search=disabled' : 'web_search=live',
+      local || isolated ? 'web_search=disabled' : 'web_search=live',
       '--skip-git-repo-check',
     );
 
@@ -46,26 +48,53 @@ export class CodexAdapter extends BaseAdapter {
       args.push(...req.extraFlags);
     }
 
-    if (req.synthesis) {
+    if (req.council || req.minimal) args.push('--ephemeral');
+    if (req.minimal) {
+      if (!req.extraFlags?.includes('--ignore-user-config'))
+        args.push('--ignore-user-config');
+      args.push(
+        '--enable',
+        'skip_host_skill_discovery',
+        '--enable',
+        'omit_skill_descriptions',
+        '-c',
+        'skills.bundled.enabled=false',
+        '-c',
+        'skills.include_instructions=false',
+        '-c',
+        'project_doc_max_bytes=0',
+        '--disable',
+        'skill_mcp_dependency_install',
+      );
+    }
+    if (isolated) {
       for (const feature of ['shell_tool', 'unified_exec', 'apps', 'plugins']) {
         args.push('--disable', feature);
       }
     }
-    if (local || req.synthesis) {
+    if (local || isolated) {
       // Local and comparison requests receive the prompt directly.
       args.push('-');
       return {
         cmd: req.binary ?? 'codex',
         args,
         stdin: req.prompt,
-        ...(local && this.ollamaHost
-          ? { env: { CODEX_OSS_BASE_URL: `${this.ollamaHost}/v1` } }
-          : {}),
+        env: {
+          ...providerEnv('codex', { probe: local }),
+          ...(local && this.ollamaHost
+            ? { CODEX_OSS_BASE_URL: `${this.ollamaHost}/v1` }
+            : {}),
+        },
         cwd: req.cwd,
       };
     }
     args.push(instruction);
 
-    return { cmd: req.binary ?? 'codex', args, cwd: req.cwd };
+    return {
+      cmd: req.binary ?? 'codex',
+      env: providerEnv('codex'),
+      args,
+      cwd: req.cwd,
+    };
   }
 }
