@@ -193,6 +193,7 @@ export function councilPrompt(
   order: string[],
   answers: Map<string, string>,
   budget: number,
+  voters: readonly string[] = [...answers.keys()],
 ) {
   const available = budget - Buffer.byteLength(instructions) - order.length - 1;
   let q = reportRecord(
@@ -201,21 +202,33 @@ export function councilPrompt(
     Math.min(2048, Math.floor(available / 3)),
   );
   if (!q) throw new Error('Question is empty or exceeds the council budget.');
-  // Size the largest possible ballot, including rotations that omit a
-  // different author. Return spare space from short answers to longer ones.
+  // Each peer omits only itself. The largest actual ballot therefore
+  // omits the shortest voting author. Answer-only members always appear.
   let remaining = available - Buffer.byteLength(q.json);
-  const sizes = [...answers.values()]
-    .map((body) => {
+  const sizes = [...answers]
+    .map(([id, body]) => {
       const record = reportRecord('A', body, remaining);
-      return !record || record.truncated
-        ? remaining
-        : Buffer.byteLength(record.json);
+      return {
+        id,
+        bytes:
+          !record || record.truncated
+            ? remaining
+            : Buffer.byteLength(record.json),
+      };
     })
-    .sort((a, b) => b - a)
-    .slice(0, order.length);
+    .sort((a, b) => a.bytes - b.bytes);
+  if (order.length === sizes.length - 1) {
+    const omitted = sizes.findIndex(({ id }) => voters.includes(id));
+    if (omitted < 0) throw new Error('Expected a voting author.');
+    sizes.splice(omitted, 1);
+  }
+  const allowances = sizes
+    .reverse()
+    .slice(0, order.length)
+    .map(({ bytes }) => bytes);
   let share = remaining;
   for (let slots = order.length; slots > 0; slots--) {
-    const smallest = sizes[slots - 1];
+    const smallest = allowances[slots - 1];
     if (smallest * slots > remaining) {
       share = Math.floor(remaining / slots);
       break;
@@ -236,7 +249,7 @@ export function councilPrompt(
     // Reclaim the space left by short answers without shrinking any excerpt.
     // Reserve the largest possible ballot across the whole panel so every
     // voter gets the same question even when omitting a different author.
-    const reserved = sizes.reduce(
+    const reserved = allowances.reduce(
       (sum, bytes) => sum + Math.min(bytes, share),
       0,
     );

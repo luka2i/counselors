@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Check active council and comparison executables before dispatch. Honor explicit relative paths and avoid duplicate requests for shared group members.
+- Keep provider keys scoped during model checks, use the selected Amp executable for usage, recognize OpenCode model arguments with `=` and preserve native local account directories.
+- Budget peer ballots using the actual voters. Reject ambiguous saved questions and require `--allow-unverified` to vote on legacy runs without checksums.
+- Allow reuse of complete answers up to 10 MiB, mark clipped output in reports and reject unusable filenames before launching tools.
+- Clear failed connectivity indicators and early PID redraws. Protect concurrent standalone upgrades and pin package manager updates to a checked stable release.
 - Reject blank selections and colliding report names before dispatch. Preserve repeated explicit IDs when a group already includes one occurrence. Reserve prepared prompt directories atomically.
 - Decode UTF-8 across pipe writes and enforce byte caps on stdout and stderr. Use the same Codex and Claude account directories for probes and execution. Honor declared custom adapter permissions even under a built-in name.
 - Reject blank discovery and prompt-writing output, stop terminal indicators on failure and avoid treating failed rounds as convergence.

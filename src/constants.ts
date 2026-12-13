@@ -71,6 +71,8 @@ export const MAX_SLUG_LENGTH = 40;
 
 export const CONFIG_FILE_MODE = 0o600;
 
+export const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
+
 // ── Safe ID patterns ──
 
 /** Sanitize a tool ID for safe use in filenames. */
@@ -93,6 +95,14 @@ export function checkReportNames(ids: string[]): void {
   ]);
   for (const id of ids) {
     const name = sanitizeId(id).toLowerCase();
+    // Keep room for the longest report suffix and atomic write suffix.
+    if (
+      name.length + '.stats.json.tmp.12345678'.length > 255 ||
+      /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name)
+    )
+      throw new Error(
+        `Profile "${id}" cannot be stored as a portable report filename.`,
+      );
     if (!name || names.has(name))
       throw new Error(
         `Profile "${id}" would collide with another output filename. Rename the profile.`,

@@ -56,13 +56,6 @@ export function registerGroupAddCommand(program: Command): void {
       const existed = Object.hasOwn(config.groups, name);
       const hasRoles =
         opts.chair !== undefined || opts.answerOnly !== undefined;
-      if (
-        hasRoles &&
-        (toolIds.length < 3 ||
-          toolIds.length > 12 ||
-          new Set(toolIds).size !== toolIds.length)
-      )
-        throw new Error('Choose 3–12 distinct members for a peer council.');
       const roles = hasRoles ? councilRoles(config, toolIds, opts) : undefined;
       const updated = addGroupToConfig(config, name, toolIds, roles);
       saveConfig(updated);

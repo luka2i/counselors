@@ -93,6 +93,8 @@ export interface Invocation {
 }
 
 export interface ExecResult {
+  outputTruncated?: boolean;
+  stderrTruncated?: boolean;
   attempts?: number;
   exitCode: number;
   stdout: string;
@@ -112,6 +114,8 @@ export interface CostInfo {
 }
 
 export interface ToolReport {
+  outputTruncated?: boolean;
+  stderrTruncated?: boolean;
   outputSha256?: string;
   attempts?: number;
   toolId: string;

@@ -37,11 +37,12 @@ export function registerTestCommand(program: Command): void {
         }
 
         const spinner = createSpinner(`Testing ${id}...`).start();
-        const adapter = resolveAdapter(id, toolConfig);
-        const result = await executeTest(adapter, toolConfig, id);
-        spinner.stop();
-
-        results.push(result);
+        try {
+          const adapter = resolveAdapter(id, toolConfig);
+          results.push(await executeTest(adapter, toolConfig, id));
+        } finally {
+          spinner.stop();
+        }
       }
 
       info(formatTestResults(results));

@@ -46,10 +46,19 @@ export class OpenCodeAdapter extends ReviewAgent {
 
   buildInvocation(req: RunRequest): Invocation {
     const flags = this.flags(req);
-    const model = flags.findIndex(
-      (flag) => flag === '-m' || flag === '--model',
+    const index = flags.findIndex(
+      (flag) =>
+        flag === '-m' ||
+        flag === '--model' ||
+        flag.startsWith('--model=') ||
+        flag.startsWith('-m='),
     );
-    const provider = model < 0 ? '' : flags[model + 1]?.split('/')[0];
+    const model = flags[index]?.includes('=')
+      ? flags[index].slice(flags[index].indexOf('=') + 1)
+      : index >= 0
+        ? flags[index + 1]
+        : undefined;
+    const provider = model?.split('/')[0] ?? '';
     const env = ['anthropic', 'openai', 'google'].includes(provider)
       ? providerEnv(provider)
       : {};

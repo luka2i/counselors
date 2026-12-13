@@ -1,8 +1,8 @@
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { CONFIG_DIR, sanitizeId } from '../constants.js';
-import type { ToolAdapter } from '../types.js';
+import type { ToolAdapter, ToolConfig } from '../types.js';
 import { warn } from '../ui/logger.js';
 import { discoverTool, findBinary } from './discovery.js';
 import { safeWriteFile } from './fs-utils.js';
@@ -10,6 +10,7 @@ import {
   type Entry,
   entry,
   MAX_MODELS,
+  modelId,
   parseRows,
   readCatalogFile,
   readModels,
@@ -34,6 +35,26 @@ export function localFlags(provider: string, id: string): string[] {
         '-p',
         'Respond to the supplied prompt.',
       ];
+}
+
+// Only the exact native layouts created by tools add-local qualify for
+// their account directory. A profile name alone grants no provider access.
+export function nativeProvider(tool: ToolConfig) {
+  if (!tool.stdin || !tool.inlinePriorOutputs || tool.readOnly.flags?.length)
+    return;
+  const binary = basename(tool.binary)
+    .replace(/\.(cmd|exe|bat|com)$/i, '')
+    .toLowerCase();
+  if (binary !== 'ollama' && binary !== 'lms') return;
+  const provider = binary === 'ollama' ? 'ollama' : 'lmstudio';
+  const flags = tool.extraFlags ?? [];
+  if (!modelId.safeParse(flags[1]).success) return;
+  const expected = localFlags(provider, flags[1]);
+  if (
+    expected.length === flags.length &&
+    expected.every((flag, i) => flag === flags[i])
+  )
+    return provider;
 }
 
 function preset(provider: string, { id, name }: Entry): Preset {

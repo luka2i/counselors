@@ -4,6 +4,20 @@ export function countWords(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
 }
 
+// Preserve the partial files for diagnostics, but never feed a clipped
+// answer to a later phase as a complete success.
+export function captureStatus(result: ExecResult): Partial<ToolReport> {
+  return {
+    ...(result.stderrTruncated && { stderrTruncated: true }),
+    ...(result.outputTruncated && {
+      outputTruncated: true,
+      status: result.timedOut ? 'timeout' : 'error',
+      error:
+        'Output exceeded the 10 MiB capture limit. Request a shorter response.',
+    }),
+  };
+}
+
 export function buildToolReport(
   toolId: string,
   result: ExecResult,
@@ -24,5 +38,6 @@ export function buildToolReport(
     stderrFile: '',
     error: result.exitCode !== 0 ? result.stderr.slice(0, 500) : undefined,
     ...adapter?.parseResult?.(result),
+    ...captureStatus(result),
   };
 }

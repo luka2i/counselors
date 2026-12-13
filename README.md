@@ -339,9 +339,11 @@ node dist/cli.js council --group review -f review.md --judge studio-demo
 node dist/cli.js council --group review -f review.md --synthesize codex-gpt-6.2-sol
 ```
 
+In the 0.9.0 preview, `council` and commands with `--synthesize` check the selected executables before the first model request. Reusing a run skips executable checks for authors who make no new calls. A relative path like `./reviewer` must exist in the invocation directory. Only bare executable names use command search.
+
 **Review the recipients before approving.** Each judge gets the question and excerpts of the answers it scores. Hosted recipients can receive local answers and private code. Adding `--max-calls 9` to the third example authorizes up to nine prompt-bearing CLI launches. An insufficient budget stops the plan before sending any prompts. `--dry-run` always wins. `launchedCalls` counts processes that start, including ones that later fail. Local version, help and feature checks are excluded. Council skips separate Amp usage queries. Provider-side tools, reasoning, internal retries and token usage vary by CLI.
 
-To avoid repeating a completed review, give `--from` the directory containing `run.json`, `prompt.md` and the successful `<profile>.md` files. Select the same authors explicitly. New single-round runs record `promptSha256` and each successful report’s `outputSha256` in `run.json`. A changed question or answer, even a trailing newline, stops reuse before voting. Restore the original files or start a new run. Ambiguous legacy file prompts are rejected. A legacy run without answer checksums shows a warning. Verify those answers yourself. These hashes detect accidental changes only, so use trusted run directories.
+To avoid repeating a completed review, give `--from` the directory containing `run.json`, `prompt.md` and the successful `<profile>.md` files. Select the same authors explicitly. New single-round runs record `promptSha256` and each successful report’s `outputSha256` in `run.json`. A changed question or answer, even a trailing newline, stops reuse before voting. Restore the original files or start a new run. Ambiguous legacy file prompts are rejected. You can preview a legacy run without checksums. To reuse it, first verify the question and every answer yourself, then add `--allow-unverified` alongside `--from` and `--max-calls`. This flag cannot override a checksum mismatch, an ambiguous prompt or a filename collision. These hashes detect accidental changes only, so use trusted run directories.
 
 For example, set `RUN_DIR` to a single-round output directory and use a verified [local profile](#local-models) for a single combined review. This preview makes zero calls. Append `--max-calls 1` to launch it.
 
@@ -390,7 +392,7 @@ Each serialized ballot or final writer prompt fits within the smaller of `maxCon
 
 ## Results and automation
 
-By default, each run gets a timestamped directory under `./agents/counselors/`. Use `--output-dir` to choose a dedicated base directory. In the 0.9.0 preview, only one invocation can claim a fresh `prompt.md` directory. Concurrent or later invocations get separate directories.
+By default, each run gets a timestamped directory under `./agents/counselors/`. Use `--output-dir` to choose a dedicated base directory. In the 0.9.0 preview, only one invocation can claim a fresh `prompt.md` directory. Concurrent or later invocations get separate directories. When `loop -f` adds context or instructions, it keeps the original file and writes the expanded prompt in a separate directory. Use the paths in the returned manifest.
 
 | File | What to check |
 | --- | --- |
@@ -401,6 +403,8 @@ By default, each run gets a timestamped directory under `./agents/counselors/`. 
 | `round-N/` and `final-notes.md` | Each round has a prompt, tool reports, and `round-notes.md`. The final notes cover all rounds. |
 
 For scripts, request `--json` and check that **every expected ID** appears in `tools` with `status` equal to `success` and a nonempty response. Check each round separately in loops. A zero exit code can accompany failed reports, and strict filtering can omit profiles entirely.
+
+In the 0.9.0 preview, each output stream has a 10 MiB byte limit. A clipped answer has `status: "error"` and `outputTruncated: true`. Its partial file remains available for inspection. Counselors excludes it from comparisons and voting. A clipped diagnostic stream sets `stderrTruncated: true` independently. Complete answers up to 10 MiB can be reused with `--from`.
 
 ## Configuration
 
@@ -421,7 +425,7 @@ Project files can override defaults, including the output directory. They cannot
 
 - In the 0.9.0 preview, avoid `prompt`, `summary`, `round-notes` and `final-notes` as profile names. Profile filenames must be distinct after sanitization, ignoring case. Use `tools rename` to repair existing names.
 - Set `"optIn": true` on a global profile to exclude it from implicit selection in `run`, `loop`, and `tools test`. You can still select it explicitly or through a group.
-- Without `--tools` or `--group`, an interactive terminal offers a picker when multiple profiles qualify. For scripts, select IDs explicitly. Repeating an ID within `--tools` requests multiple independent answers. In the 0.9.0 preview, a group absorbs the first occurrence of an overlapping ID. Additional repetitions still run in `run` and `loop`. Peer councils require distinct members. Empty selectors stop the command.
+- In the 0.9.0 preview, selecting multiple groups runs their shared members once. To request repeated answers in `run` or `loop`, repeat the profile ID explicitly in `--tools`. Peer councils require distinct members.\n- Without `--tools` or `--group`, an interactive terminal offers a picker when multiple profiles qualify. For scripts, select IDs explicitly. Repeating an ID within `--tools` requests multiple independent answers. In the 0.9.0 preview, a group absorbs the first occurrence of an overlapping ID. Additional repetitions still run in `run` and `loop`. Peer councils require distinct members. Empty selectors stop the command.
 
 ### Command reference
 
@@ -473,7 +477,7 @@ Run trusted executables in a trusted directory. A read-only agent can still read
 
 **Account settings in the 0.9.0 preview**
 
-Counselors scopes provider keys to the selected adapter. Codex and Claude use `CODEX_HOME` and `CLAUDE_CONFIG_DIR` respectively across discovery, compatibility checks and execution. Version and help checks omit API keys. OpenCode uses the configured model prefix for OpenAI, Anthropic or Google keys. For other providers, configure authentication in OpenCode.
+Counselors scopes provider keys to the selected adapter. Codex and Claude use `CODEX_HOME` and `CLAUDE_CONFIG_DIR` respectively across discovery, compatibility checks and execution. Native `tools add-local` profiles use `OLLAMA_MODELS` or `LMSTUDIO_HOME` consistently for model discovery, probes and execution. Version and help checks omit API keys. Amp usage checks follow the selected executable. OpenCode uses the configured model prefix for OpenAI, Anthropic or Google keys. For other providers, configure authentication in OpenCode.
 
 Custom profiles receive no provider keys by default. To forward a specific variable to a trusted wrapper, add `"passEnv": ["OPENAI_API_KEY"]` to that profile in your global `config.json`. Use only names from the [account variable list](src/core/provider-env.ts). Keep the values in your environment. A CLI can still read files and saved logins accessible to your user. The `tools test` probe requires a successful exit and a response of exactly `OK` after trimming whitespace.
 
@@ -498,7 +502,7 @@ counselors upgrade --check
 counselors upgrade --dry-run
 ```
 
-The 0.9.0 preview standalone updater keeps newer builds by default and verifies the new binary’s version before deleting its backup. To switch a newer standalone build to the latest stable release, explicitly use `upgrade --allow-downgrade`. The separate `--force` option only overrides the install location check.
+In the 0.9.0 preview, the updater checks the installed version before selecting a stable release. npm, pnpm and Yarn install the exact tag checked. A standalone upgrade stops if another update is active or the installed file changes during download. It verifies the new binary’s version before deleting its backup. To switch a newer standalone build to the latest stable release, explicitly use `upgrade --allow-downgrade`. The separate `--force` option only overrides the install location check.
 
 **Use a dedicated output directory.** Preview candidates before deleting anything. Cleanup uses the modification time of immediate subdirectories. The default age is one day.
 

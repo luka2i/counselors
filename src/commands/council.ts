@@ -14,7 +14,7 @@ import {
   runCouncil,
   savedAnswers,
 } from '../core/council-run.js';
-import { findBinary } from '../core/discovery.js';
+import { pinExecutables } from '../core/discovery.js';
 import {
   type MinimalOptions,
   minimalFlags,
@@ -33,6 +33,7 @@ interface Options extends RoleOptions, MinimalOptions {
   group?: string;
   tools?: string;
   from?: string;
+  allowUnverified?: boolean;
   file?: string;
   weights?: string;
   judge?: string;
@@ -97,6 +98,8 @@ async function council(promptArg: string | undefined, opts: Options) {
     (!opts.from || opts.file !== undefined || promptArg !== undefined)
   )
     throw new Error('Use --from <run-directory> instead of a new question.');
+  if (opts.allowUnverified && !opts.from)
+    throw new Error('--allow-unverified requires --from.');
   if (opts.maxCalls !== undefined && !/^(0|[1-9]\d?)$/.test(opts.maxCalls))
     throw new Error('--max-calls must be an integer from 0 to 99.');
   const weights = parseWeights(opts.weights);
@@ -152,16 +155,11 @@ async function council(promptArg: string | undefined, opts: Options) {
       resolveAdapter(id, tool).validateRestrictedFlags?.(tool.extraFlags ?? []);
     }
   }
-  if (chair && chair !== 'host' && !members.includes(chair)) {
-    const tool = resolved.config.tools[chair];
-    const binary = findBinary(tool.binary);
-    if (!binary)
-      throw new Error(`Chair "${chair}" executable not found. No calls made.`);
-    resolved.config.tools[chair] = { ...tool, binary: resolve(binary) };
-  }
+  const recipients = [...(opts.from ? [] : members), ...voters];
+  if (finalWriter) recipients.push(finalWriter);
   const { minimal, config } = prepareMinimal(
-    resolved.config,
-    [...(opts.from ? [] : members), ...voters, finalWriter],
+    pinExecutables(resolved.config, recipients),
+    recipients,
     opts,
   );
   const budgetBytes = Math.floor(
@@ -191,7 +189,11 @@ async function council(promptArg: string | undefined, opts: Options) {
   };
   const preview = opts.dryRun || !Number(opts.maxCalls);
   const saved = opts.from
-    ? savedAnswers(resolve(cwd, opts.from), members)
+    ? savedAnswers(
+        resolve(cwd, opts.from),
+        members,
+        preview || opts.allowUnverified,
+      )
     : undefined;
   if (preview) {
     info(
@@ -270,6 +272,10 @@ export function registerCouncilCommand(program: Command) {
     .option(
       '--from <directory>',
       'Reuse a saved single-round run without regenerating answers',
+    )
+    .option(
+      '--allow-unverified',
+      'Allow legacy --from inputs without checksums after manual verification',
     )
     .option(
       '--judge <profile>',

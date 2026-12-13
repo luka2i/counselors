@@ -1,4 +1,3 @@
-import { basename } from 'node:path';
 import type { Command } from 'commander';
 import {
   isBuiltInTool,
@@ -8,8 +7,7 @@ import {
 import type { Config, MinimalPlan, ToolConfig } from '../types.js';
 import { warn } from '../ui/logger.js';
 import { createMinimalProbe } from './cli-compatibility.js';
-import { localFlags } from './model-catalog.js';
-import { modelId } from './model-sources.js';
+import { nativeProvider } from './model-catalog.js';
 
 export interface MinimalOptions {
   minimal?: boolean;
@@ -43,25 +41,6 @@ const limitations: Record<string, string | null> = {
 
 export function minimalLimitation(id: string, tool: ToolConfig) {
   return limitations[profileAdapter(id, tool)];
-}
-
-function nativeChat(tool: ToolConfig) {
-  if (!tool.stdin || !tool.inlinePriorOutputs || tool.readOnly.flags?.length)
-    return false;
-  const binary = basename(tool.binary)
-    .replace(/\.(cmd|exe|bat|com)$/i, '')
-    .toLowerCase();
-  const flags = tool.extraFlags ?? [];
-  if (!modelId.safeParse(flags[1]).success) return false;
-  if (binary !== 'ollama' && binary !== 'lms') return false;
-  const expected = localFlags(
-    binary === 'ollama' ? 'ollama' : 'lmstudio',
-    flags[1],
-  );
-  return (
-    expected.length === flags.length &&
-    expected.every((flag, i) => flag === flags[i])
-  );
 }
 
 // User-defined plugin paths, session resumes or config overrides must
@@ -126,7 +105,7 @@ export function planMinimal(
     const adapter = resolveAdapter(id, tool);
     const name = profileAdapter(id, tool);
     if (!isBuiltInTool(name) || !Object.hasOwn(limitations, name)) {
-      if (nativeChat(tool)) continue;
+      if (nativeProvider(tool)) continue;
       throw new Error(
         `Minimal mode does not support custom or legacy profile "${id}".`,
       );

@@ -4,7 +4,11 @@ import { StringDecoder } from 'node:string_decoder';
 import crossSpawn from 'cross-spawn';
 import stripAnsi from 'strip-ansi';
 import { computeAmpCost, parseAmpUsage } from '../adapters/amp.js';
-import { KILL_GRACE_PERIOD, TEST_TIMEOUT } from '../constants.js';
+import {
+  KILL_GRACE_PERIOD,
+  MAX_OUTPUT_BYTES,
+  TEST_TIMEOUT,
+} from '../constants.js';
 import type {
   CostInfo,
   ExecResult,
@@ -17,8 +21,6 @@ import { debug } from '../ui/logger.js';
 import { killProcessGroup } from './process-group.js';
 import { diagnosticEnv, providerEnv } from './provider-env.js';
 import { shutdown } from './timing.js';
-
-const MAX_OUTPUT_BYTES = 10 * 1024 * 1024; // 10MB
 
 const EXIT_DELAY_MS = 3000;
 
@@ -129,6 +131,9 @@ function outputCapture() {
       bytes += part.length;
       text += decoder.write(part);
       clipped = part.length < data.length;
+    },
+    get clipped() {
+      return clipped;
     },
     finish() {
       return stripAnsi(
@@ -300,6 +305,8 @@ export function execute(
       stopTracking();
       resolve({
         exitCode: code ?? 1,
+        ...(stdout.clipped && { outputTruncated: true }),
+        ...(stderr.clipped && { stderrTruncated: true }),
         stdout: stdout.finish(),
         stderr: stderr.finish(),
         timedOut,
@@ -324,13 +331,14 @@ export function execute(
  * Capture amp usage before/after a run to compute cost.
  */
 export async function captureAmpUsage(
+  binary: string,
   deadlineMs = Infinity,
 ): Promise<string | null> {
   const remaining = Math.min(10_000, deadlineMs - Date.now());
   if (remaining <= 0 || shutdown.signal.aborted) return null;
   const result = await execute(
     {
-      cmd: 'amp',
+      cmd: binary,
       env: providerEnv('amp'),
       args: ['usage'],
       cwd: process.cwd(),

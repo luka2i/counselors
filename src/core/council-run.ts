@@ -2,7 +2,11 @@ import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import pLimit from 'p-limit';
 import { z } from 'zod';
-import { SAFE_ID_RE } from '../constants.js';
+import {
+  checkReportNames,
+  MAX_OUTPUT_BYTES,
+  SAFE_ID_RE,
+} from '../constants.js';
 import type {
   Config,
   MinimalPlan,
@@ -42,6 +46,7 @@ const savedRun = z.object({
     z.object({
       toolId: z.string(),
       status: z.string(),
+      outputTruncated: z.boolean().optional(),
       outputSha256: z
         .string()
         .regex(/^[0-9a-f]{64}$/)
@@ -51,11 +56,17 @@ const savedRun = z.object({
 });
 
 // Never follow paths or select recipients from untrusted run metadata.
-export function savedAnswers(folder: string, ids: string[]) {
+export function savedAnswers(
+  folder: string,
+  ids: string[],
+  allowUnverified = false,
+) {
   const data = savedRun.safeParse(
     JSON.parse(readCatalogFile(join(folder, 'run.json'), 1024 * 1024)),
   );
   if (!data.success) throw new Error('Expected a single-round run directory.');
+  // Even an unselected legacy author could have overwritten prompt.md.
+  checkReportNames(data.data.tools.map((report) => report.toolId));
   const question = readCatalogFile(join(folder, 'prompt.md'), 4 * 1024 * 1024);
   const { promptSha256, prompt, promptSource, slug } = data.data;
   if (!question.trim()) throw new Error('Empty saved question.');
@@ -84,16 +95,28 @@ export function savedAnswers(folder: string, ids: string[]) {
   }
   const answers = new Map<string, string>();
   const hashed = data.data.tools.some((tool) => tool.outputSha256);
-  if (!hashed)
+  if (hashed !== Boolean(promptSha256))
+    throw new Error('Incomplete saved checksums. Start a new run.');
+  if (!hashed) {
+    if (!allowUnverified)
+      throw new Error(
+        'Saved evidence lacks checksums. Start a new run or verify the files and use --allow-unverified.',
+      );
     process.stderr.write(
-      'Legacy run without answer checksums. Verify its contents before reuse.\n',
+      'Legacy run without complete checksums. Verify its contents before reuse.\n',
     );
+  }
   for (const id of ids) {
     if (!SAFE_ID_RE.test(id)) throw new Error('Invalid saved profile ID.');
     const reports = data.data.tools.filter((t) => t.toolId === id);
     if (reports.length !== 1 || reports[0].status !== 'success')
       throw new Error(`Expected one successful saved answer for ${id}.`);
-    const text = readCatalogFile(join(folder, `${id}.md`), 4 * 1024 * 1024);
+    const text = readCatalogFile(join(folder, `${id}.md`), MAX_OUTPUT_BYTES);
+    if (
+      reports[0].outputTruncated ||
+      text.endsWith('\n[output truncated at 10MB]')
+    )
+      throw new Error(`Incomplete saved answer for ${id}. Start a new run.`);
     const digest = reports[0].outputSha256;
     if (hashed && promptDigest(text) !== digest)
       throw new Error(
@@ -328,6 +351,7 @@ export async function runCouncil(
       order,
       answers,
       budgetBytes,
+      plan.voters,
     ),
   }));
   result.ballots = await Promise.all(

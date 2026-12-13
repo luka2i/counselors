@@ -133,7 +133,10 @@ export async function resolveTools(
         }
       }
 
-      groupToolIds.push(...ids);
+      // Shared members of different groups should incur just one call.
+      // Keep repeats within a group visible to council validation.
+      const prior = new Set(groupToolIds);
+      groupToolIds.push(...ids.filter((id) => !prior.has(id)));
     }
   }
 

@@ -18,6 +18,7 @@ import { safeWriteFile } from './fs-utils.js';
 import { promptDigest } from './prompt-builder.js';
 import { eligibleToolIds } from './read-only.js';
 import { withReviewWorkspace } from './review-workspace.js';
+import { captureStatus } from './text-utils.js';
 import {
   attemptTimeout,
   type RetryPolicy,
@@ -102,7 +103,7 @@ export async function dispatch(
         ? Math.min(options.deadlineMs ?? Infinity, Date.now() + toolTimeoutMs)
         : Infinity;
       const usageBefore = isAmp
-        ? await captureAmpUsage(comparisonDeadline)
+        ? await captureAmpUsage(toolConfig.binary, comparisonDeadline)
         : null;
 
       const runAttempts = (workspace: RunRequest | 'fresh') =>
@@ -152,7 +153,9 @@ export async function dispatch(
 
       // Amp cost tracking: capture usage after
       const usageAfter =
-        isAmp && usageBefore ? await captureAmpUsage(comparisonDeadline) : null;
+        isAmp && usageBefore
+          ? await captureAmpUsage(toolConfig.binary, comparisonDeadline)
+          : null;
       const cost =
         isAmp && usageBefore && usageAfter
           ? computeAmpCostFromSnapshots(usageBefore, usageAfter)
@@ -171,7 +174,10 @@ export async function dispatch(
         safeWriteFile(statsFile, JSON.stringify({ cost }, null, 2));
       }
 
-      const parsed = adapter.parseResult?.(result) ?? {};
+      const parsed = {
+        ...adapter.parseResult?.(result),
+        ...captureStatus(result),
+      };
 
       const report: ToolReport = {
         toolId: id,

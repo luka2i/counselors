@@ -246,18 +246,19 @@ export function registerLoopCommand(program: Command): void {
         readOnlyPolicy,
       );
 
-      const { minimal, config } = prepareMinimal(
+      const { minimal, config: prepared } = prepareMinimal(
         resolved.config,
         [...(opts.minimalStrict ? resolved.toolIds : toolIds), opts.synthesize],
         opts,
       );
       const comparison = prepareComparison(
         opts.synthesize,
-        config,
+        prepared,
         toolIds,
         readOnlyPolicy,
         Boolean(minimal),
       );
+      const config = comparison?.config ?? prepared;
 
       // Attach context after any prompt-writing phase so it cannot be lost.
       const review = reviewContext(cwd, opts, config.defaults.maxContextKb);

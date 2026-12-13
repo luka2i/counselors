@@ -1,3 +1,4 @@
+import { nativeProvider } from '../core/model-catalog.js';
 import type { ToolAdapter, ToolConfig } from '../types.js';
 import { AmpAdapter } from './amp.js';
 import { AntigravityAdapter } from './antigravity.js';
@@ -45,7 +46,16 @@ export function getBuiltInToolIds(): string[] {
 }
 
 export function profileAdapter(id: string, config: ToolConfig): string {
-  return config.custom ? 'custom' : (config.adapter ?? id);
+  const name = config.adapter ?? id;
+  if (config.custom) return 'custom';
+  if (config.adapter === 'cursor') return 'cursor';
+  return isBuiltInTool(name) ? name : 'custom';
+}
+
+export function diagnosticProvider(id: string, config: ToolConfig) {
+  const name = profileAdapter(id, config);
+  if (name === 'cursor') return 'grok';
+  return name === 'custom' ? (nativeProvider(config) ?? 'custom') : name;
 }
 
 export function resolveAdapter(

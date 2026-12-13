@@ -14,6 +14,12 @@ export function councilRoles(
   opts: RoleOptions,
   defaults: CouncilRoles = {},
 ): CouncilRoles {
+  if (
+    members.length < 3 ||
+    members.length > 12 ||
+    new Set(members).size !== members.length
+  )
+    throw new Error('Choose 3–12 distinct members for a peer council.');
   const chair = opts.chair ?? defaults.chair;
   if (
     chair !== undefined &&

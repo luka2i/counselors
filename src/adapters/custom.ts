@@ -1,4 +1,5 @@
 import { sanitizePath } from '../constants.js';
+import { nativeProvider } from '../core/model-catalog.js';
 import { providerEnv } from '../core/provider-env.js';
 import type {
   Invocation,
@@ -40,7 +41,9 @@ export class CustomAdapter extends BaseAdapter {
     }
 
     const cmd = req.binary ?? this.config.binary;
-    const env = providerEnv('custom', { passEnv: this.config.passEnv });
+    const env = providerEnv(nativeProvider(this.config) ?? 'custom', {
+      passEnv: this.config.passEnv,
+    });
 
     if (this.config.stdin === true) {
       const host = this.config.ollamaHost;

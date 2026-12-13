@@ -1,7 +1,11 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Command } from 'commander';
-import { profileAdapter, resolveAdapter } from '../adapters/index.js';
+import {
+  diagnosticProvider,
+  profileAdapter,
+  resolveAdapter,
+} from '../adapters/index.js';
 import {
   AMP_DEEP_SETTINGS_FILE,
   AMP_SETTINGS_FILE,
@@ -136,14 +140,14 @@ export function registerDoctorCommand(program: Command): void {
         }
 
         // Version check
-        const provider = profileAdapter(id, toolConfig);
+        const provider = diagnosticProvider(id, toolConfig);
         const key = JSON.stringify([binaryPath, provider]);
         if (!versions.has(key))
           versions.set(key, getBinaryVersion(binaryPath, provider));
         const version = versions.get(key) ?? null;
         const adapter = resolveAdapter(id, toolConfig);
         const protocol =
-          provider !== 'custom' && adapter.id === 'grok'
+          provider === 'grok'
             ? grokProtocol(binaryPath, version, toolConfig.adapter === 'cursor')
             : 'standard';
         if (!protocol) {
@@ -189,12 +193,7 @@ export function registerDoctorCommand(program: Command): void {
         }
 
         if (scoped && protocol && protocol !== 'legacy-cursor') {
-          const result = await checkModel(
-            id,
-            toolConfig,
-            adapter.id,
-            binaryPath,
-          );
+          const result = await checkModel(id, toolConfig, provider, binaryPath);
           if (result) checks.push(result);
         }
 

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import stripAnsi from 'strip-ansi';
-import { profileAdapter, resolveAdapter } from '../adapters/index.js';
+import { diagnosticProvider, resolveAdapter } from '../adapters/index.js';
 import { VERSION_TIMEOUT } from '../constants.js';
 import type { ToolConfig } from '../types.js';
 import { findBinary } from './discovery.js';
@@ -43,7 +43,7 @@ export function createMinimalProbe() {
     const found = findBinary(tool.binary);
     if (!found) throw new Error('Executable not found.');
     const binary = resolve(found);
-    const provider = profileAdapter(id, tool);
+    const provider = diagnosticProvider(id, tool);
     const read = (args: string[]) => {
       const key = JSON.stringify([provider, binary, args]);
       const cached = cache.get(key);

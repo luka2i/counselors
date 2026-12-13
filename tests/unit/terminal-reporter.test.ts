@@ -53,6 +53,11 @@ describe('TerminalReporter phases', () => {
       vi.useFakeTimers();
       const reporter = await createReporter();
       reporter[phase]('test');
+      const first = stderrOutput;
+      reporter.phasePidReported('test', 123);
+      const updated = stderrOutput.slice(first.length);
+      expect(updated.startsWith('\x1b[1A')).toBe(true);
+      expect(updated).toContain('PID 123');
       reporter.executionFinished();
       const last = stderrOutput;
       vi.advanceTimersByTime(1000);

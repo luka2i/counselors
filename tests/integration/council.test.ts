@@ -39,6 +39,8 @@ function configure(failure = '', tied = false) {
         else process.exitCode=1;
       }else if(stage==='answer' && text==='Padded answer' && ${i}===3){
         console.log('choice 3'+' '.repeat(8400)+'final condition');
+      }else if(stage==='answer' && text==='Short nonvoter' && ${i}!==3){
+        console.log('choice ${i}'+'x'.repeat(2992));
       }else if(stage==='answer' && text==='Uneven answers' && ${i}===3){
         console.log('choice 3'+'x'.repeat(3192));
       }else if(stage==='answer')console.log('choice ${i} @private.txt');
@@ -373,21 +375,95 @@ describe('council CLI without inference services', () => {
     data.prompt = 'file:prompt.md';
     writeFileSync(file, JSON.stringify(data));
     expect(run('--from', r.outputDir).plan.totalCalls).toBe(4);
+    const args = ['--from', r.outputDir, '--max-calls', '4'];
+    expect(call('-g', 'top', ...args).stderr).toContain('--allow-unverified');
     expect(calls()).toHaveLength(8);
+    expect(run(...args, '--allow-unverified').launchedCalls).toBe(4);
+    data.tools.push({ toolId: 'PrOmPt', status: 'success' });
+    writeFileSync(file, JSON.stringify(data));
+    const collision = call('-g', 'top', ...args, '--allow-unverified');
+    expect(collision.status).toBe(1);
+    expect(collision.stderr).toContain('collide');
+    expect(calls()).toHaveLength(12);
   });
 
-  it('counts only spawned processes when an executable is missing', () => {
+  it('preflights every active role before the first request', () => {
     const file = join(cwd, 'counselors', 'config.json');
     const cfg = JSON.parse(readFileSync(file, 'utf8'));
+    cfg.tools.reviewer.binary = join(cwd, 'missing');
+    writeFileSync(file, JSON.stringify(cfg));
+    for (const role of ['--judge', '--synthesize', '--chair']) {
+      const r = call(
+        '-g',
+        'top',
+        'Question',
+        role,
+        'reviewer',
+        '--max-calls',
+        '9',
+      );
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('executable not found');
+    }
+    for (const cmd of ['run', 'loop']) {
+      const r = command(
+        cmd,
+        '-g',
+        'top',
+        'Question',
+        '--synthesize',
+        'reviewer',
+      );
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('executable not found');
+    }
     cfg.tools[ids[1]].binary = join(cwd, 'missing');
     writeFileSync(file, JSON.stringify(cfg));
     const r = call('-g', 'top', 'Question', '--max-calls', '8');
     expect(r.status).toBe(1);
-    const data = JSON.parse(r.stdout);
-    expect(data.status).toBe('incomplete');
-    expect(data.answers[1].status).toBe('error');
-    expect(data.launchedCalls).toBe(3);
-    expect(calls()).toHaveLength(3);
+    expect(r.stderr).toContain(ids[1]);
+    expect(existsSync(log)).toBe(false);
+  });
+
+  it('reclaims space from an answer-only winner without another chair call', () => {
+    const r = run(
+      'Short nonvoter',
+      '--answer-only',
+      ids[3],
+      '--chair',
+      'reviewer',
+      '--max-calls',
+      '8',
+    );
+    expect(r.consensus).toBe(ids[3]);
+    expect(r.launchedCalls).toBe(7);
+    for (const b of r.ballots) {
+      expect(b.context.truncated).toEqual([]);
+      expect(b.context.usedBytes).toBeLessThanOrEqual(b.context.budgetBytes);
+    }
+    expect(calls().map((c) => c.stage)).not.toContain('synthesis');
+    const file = join(cwd, 'counselors', 'config.json');
+    const cfg = JSON.parse(readFileSync(file, 'utf8'));
+    cfg.tools[ids[3]].binary = join(cwd, 'absent');
+    writeFileSync(file, JSON.stringify(cfg));
+    // A saved answer-only profile is never invoked.
+    expect(
+      run('--from', r.outputDir, '--answer-only', ids[3], '--max-calls', '3')
+        .launchedCalls,
+    ).toBe(3);
+  });
+
+  it('rejects invalid saved council membership in doctor', () => {
+    const file = join(cwd, 'counselors', 'config.json');
+    const cfg = JSON.parse(readFileSync(file, 'utf8'));
+    cfg.councils = { top: { chair: 'host' } };
+    for (const members of [ids.slice(0, 2), [ids[0], ids[1], ids[1]]]) {
+      cfg.groups.top = members;
+      writeFileSync(file, JSON.stringify(cfg));
+      const r = command('doctor', '--group', 'top');
+      expect(r.status).toBe(1);
+      expect(r.stdout + r.stderr).toContain('distinct members');
+    }
   });
 
   it('requires full evidence before skipping the chair', () => {

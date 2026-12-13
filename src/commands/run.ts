@@ -99,7 +99,7 @@ export function registerRunCommand(program: Command): void {
           readOnlyPolicy,
         );
 
-        const { minimal, config } = prepareMinimal(
+        const { minimal, config: prepared } = prepareMinimal(
           resolved.config,
           [
             ...(opts.minimalStrict ? resolved.toolIds : toolIds),
@@ -109,11 +109,12 @@ export function registerRunCommand(program: Command): void {
         );
         const comparison = prepareComparison(
           opts.synthesize,
-          config,
+          prepared,
           toolIds,
           readOnlyPolicy,
           Boolean(minimal),
         );
+        const config = comparison?.config ?? prepared;
 
         // Resolve prompt
         const prompt = await resolvePrompt(

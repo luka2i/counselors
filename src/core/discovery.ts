@@ -14,15 +14,17 @@ import {
   dirname,
   isAbsolute,
   join,
+  resolve,
   win32,
 } from 'node:path';
 import crossSpawn from 'cross-spawn';
 import {
+  checkReportNames,
   DISCOVERY_TIMEOUT,
   getExtendedSearchPaths,
   VERSION_TIMEOUT,
 } from '../constants.js';
-import type { DiscoveryResult } from '../types.js';
+import type { Config, DiscoveryResult } from '../types.js';
 import { diagnosticEnv } from './provider-env.js';
 
 const DEFAULT_WINDOWS_EXTENSIONS = ['.com', '.exe', '.bat', '.cmd'];
@@ -81,7 +83,13 @@ export function findBinary(command: string): string | null {
   // even if which/where is unavailable. Never substitute a different CLI.
   const accessMode =
     process.platform === 'win32' ? constants.F_OK : constants.X_OK;
-  if (isAbsolute(command)) {
+  if (!command.trim() || command.includes('\0')) return null;
+  if (
+    isAbsolute(command) ||
+    command.includes('/') ||
+    (process.platform === 'win32' && /[\\:]/.test(command))
+  ) {
+    command = resolve(command);
     for (const candidate of buildBinaryCandidatesForScan(
       dirname(command),
       basename(command),
@@ -133,6 +141,21 @@ export function findBinary(command: string): string | null {
   }
 
   return null;
+}
+
+// Bind each planned recipient to its checked executable before spending any
+// calls. Keep this selection local to the invocation, including for --from.
+export function pinExecutables(config: Config, ids: string[]): Config {
+  const tools = { ...config.tools };
+  for (const id of new Set(ids)) {
+    checkReportNames([id]);
+    const tool = tools[id];
+    const binary = findBinary(tool.binary);
+    if (!binary)
+      throw new Error(`Profile "${id}" executable not found. No calls made.`);
+    tools[id] = { ...tool, binary: resolve(binary) };
+  }
+  return { ...config, tools };
 }
 
 /** Split PATH into normalized directories for stage-2 lookup fallback. */

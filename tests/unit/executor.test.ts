@@ -584,6 +584,8 @@ describe('execute', () => {
 
     // Should be capped near 10MB + truncation marker
     expect(result.stdout.length).toBeLessThan(11 * 1024 * 1024);
+    expect(result.outputTruncated).toBe(true);
+    expect(result.stderrTruncated).toBeUndefined();
     expect(result.stdout).toContain('[output truncated at 10MB]');
   });
 

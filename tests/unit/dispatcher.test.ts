@@ -485,5 +485,8 @@ it('shares the comparison deadline with both Amp usage probes', async () => {
     synthesis: true,
   });
   expect(result[0].status).toBe('success');
-  expect(usage.mock.calls).toEqual([[deadlineMs], [deadlineMs]]);
+  expect(usage.mock.calls).toEqual([
+    ['amp', deadlineMs],
+    ['amp', deadlineMs],
+  ]);
 });

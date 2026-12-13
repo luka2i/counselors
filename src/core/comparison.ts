@@ -11,6 +11,7 @@ import type {
 import { formatComparisonDetails } from '../ui/output.js';
 import { stricterReadOnly } from './config.js';
 import { truncateUtf8 } from './context.js';
+import { pinExecutables } from './discovery.js';
 import { dispatch } from './dispatcher.js';
 import { safeWriteFile } from './fs-utils.js';
 import { eligibleToolIds } from './read-only.js';
@@ -79,6 +80,7 @@ export function prepareComparison(
   const tool = config.tools[toolId];
   const adapter = resolveAdapter(toolId, tool);
   adapter.validateRestrictedFlags?.(tool.extraFlags ?? []);
+  config = pinExecutables(config, [...toolIds, toolId]);
   const bytes = Math.floor(
     Math.max(0, Math.min(config.defaults.maxContextKb, 1024)) * 1024,
   );
@@ -89,6 +91,7 @@ export function prepareComparison(
   >();
   const description = `Final comparison by ${toolId} with excerpts of successful responses (additional model request if at least two qualify).`;
   return {
+    config,
     description,
     clear: () => records.clear(),
     capture: (id: string, text: string) => {

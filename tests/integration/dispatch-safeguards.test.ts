@@ -109,6 +109,9 @@ describe.skipIf(process.platform === 'win32')('dispatch safeguards', () => {
     writeFileSync(file, 'Keep this input');
     for (const names of [
       ['prompt'],
+      ['x'.repeat(248)],
+      ['NUL'],
+      ['COM1.log'],
       ['SUMMARY'],
       ['round-notes'],
       ['test', 'TEST'],
@@ -120,6 +123,242 @@ describe.skipIf(process.platform === 'win32')('dispatch safeguards', () => {
     expect(read(file)).toBe('Keep this input');
     expect(readdirSync(folder)).toEqual(['prompt.md']);
     expect(existsSync(events)).toBe(false);
+  });
+
+  it('keeps group overlap separate from explicit extra requests', () => {
+    setup(
+      { a: profile(), b: profile(), c: profile() },
+      { left: ['a', 'b'], right: ['b', 'c'] },
+    );
+    const r = call('run', '-g', 'left,right', '-f', 'input.md', '--json');
+    expect(r.status, r.stderr).toBe(0);
+    expect(
+      JSON.parse(r.stdout).tools.map((t: { toolId: string }) => t.toolId),
+    ).toEqual(['a', 'b', 'c']);
+    expect(read(events).trim().split('\n')).toHaveLength(3);
+  });
+
+  it('never searches PATH for missing relative recipients or probes', () => {
+    const bin = join(cwd, 'bin');
+    mkdirSync(bin);
+    env.PATH = `${bin}:${env.PATH}`;
+    const source = `#!/usr/bin/env node
+require('node:fs').appendFileSync(${JSON.stringify(events)}, 'started\\n');
+console.log('OK');
+`;
+    writeFileSync(join(bin, 'reviewer'), source, { mode: 0o700 });
+    setup({
+      a: profile(),
+      b: profile(),
+      c: profile(),
+      outside: { ...profile(), binary: './reviewer' },
+      writer: { adapter: 'claude', binary: './reviewer', readOnly },
+    });
+    for (const command of [
+      ['council', '-t', 'a,b,c', '--chair', 'outside', '--max-calls', '7'],
+      ['run', '-t', 'writer', '--minimal'],
+    ]) {
+      const r = call(...command, '-f', 'input.md');
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/executable not found/i);
+    }
+    expect(existsSync(events)).toBe(false);
+    writeFileSync(
+      join(cwd, 'reviewer'),
+      source.replace('started', 'selected'),
+      { mode: 0o700 },
+    );
+    const r = call(
+      'council',
+      '-t',
+      'a,b,c',
+      '--judge',
+      'outside',
+      '--max-calls',
+      '4',
+      '-f',
+      'input.md',
+    );
+    // The stand-in returns text instead of a ballot. The selected path is still observable.
+    expect(r.status).toBe(1);
+    expect(read(events)).toContain('selected');
+    expect(read(events)).not.toContain('started');
+  });
+
+  it('only gives provider keys to the selected executable and adapter', () => {
+    const bin = join(cwd, 'bin');
+    mkdirSync(bin);
+    env.PATH = `${bin}:${env.PATH}`;
+    env.GOOGLE_API_KEY = 'google-marker';
+    env.AMP_API_KEY = 'amp-marker';
+    env.OPENAI_API_KEY = 'openai-marker';
+    const source = `#!/usr/bin/env node
+const a=process.argv.slice(2);
+const env=process.env;
+const keys=['AMP_API_KEY','OPENAI_API_KEY','GOOGLE_API_KEY'].filter(k=>env[k]);
+require('node:fs').appendFileSync(${JSON.stringify(events)}, JSON.stringify([require('node:path').basename(__filename),a[0],keys])+'\\n');
+console.log('1.0');
+`;
+    for (const name of ['amp', 'selected-amp', 'wrapper', 'oc']) {
+      writeFileSync(join(bin, name), source, { mode: 0o700 });
+    }
+    setup(
+      {
+        antigravity: {
+          binary: join(bin, 'wrapper'),
+          adapter: 'typo',
+          readOnly,
+          extraFlags: ['--model', 'demo'],
+        },
+        selected: {
+          binary: join(bin, 'selected-amp'),
+          adapter: 'amp',
+          readOnly,
+        },
+        oc: {
+          binary: join(bin, 'oc'),
+          adapter: 'opencode',
+          readOnly,
+          extraFlags: ['--model=openai/demo'],
+        },
+      },
+      { diagnostics: ['antigravity'] },
+    );
+    const check = call('doctor', '--group', 'diagnostics');
+    expect(check.status, check.stdout + check.stderr).toBe(0);
+    expect(JSON.parse(read(events))).toEqual(['wrapper', '--version', []]);
+    const response = call(
+      'run',
+      '-t',
+      'selected,oc',
+      '--read-only',
+      'off',
+      '-f',
+      'input.md',
+      '--json',
+    );
+    expect(response.status, response.stderr).toBe(0);
+    const rows = read(events)
+      .trim()
+      .split('\n')
+      .map((s) => JSON.parse(s));
+    expect(rows.filter(([name]) => name === 'amp')).toEqual([]);
+    expect(rows.filter(([, stage]) => stage === 'usage')).toEqual([
+      ['selected-amp', 'usage', ['AMP_API_KEY']],
+      ['selected-amp', 'usage', ['AMP_API_KEY']],
+    ]);
+    expect(rows).toContainEqual(['oc', 'run', ['OPENAI_API_KEY']]);
+  });
+
+  it.each([
+    ['ollama', 'ollama', 'OLLAMA_MODELS'],
+    ['lmstudio', 'lms', 'LMSTUDIO_HOME'],
+  ])(
+    'uses the same %s directory for discovery, probes and prompts',
+    (provider, cmd, key) => {
+      const bin = join(cwd, 'bin');
+      mkdirSync(bin);
+      env.PATH = `${bin}:${env.PATH}`;
+      env[key] = 'alternate';
+      env.OPENAI_API_KEY = 'marker';
+      writeFileSync(
+        join(bin, cmd),
+        `#!/usr/bin/env node
+const a=process.argv.slice(2);
+const stage=a.includes('--help')?'help':a[0];
+require('node:fs').appendFileSync(${JSON.stringify(events)}, JSON.stringify([stage,process.env.${key},!!process.env.OPENAI_API_KEY])+'\\n');
+if(stage==='ls')console.log(JSON.stringify([{modelKey:'sample'}]));
+else if(stage==='list')console.log('NAME ID SIZE MODIFIED\\nsample:latest abc 1 GB today');
+else if(stage==='help')console.log('--dont-fetch-catalog -p');
+else console.log('1.0');
+`,
+        { mode: 0o700 },
+      );
+      const added = call('tools', 'add-local', provider, 'sample');
+      expect(added.status, added.stderr).toBe(0);
+      const cfg = JSON.parse(read(config));
+      cfg.groups = { local: [provider] };
+      writeFileSync(config, JSON.stringify(cfg));
+      writeFileSync(events, '');
+      const check = call('doctor', '--group', 'local', '--minimal');
+      expect(check.status, check.stdout + check.stderr).toBe(0);
+      const run = call(
+        'run',
+        '-t',
+        provider,
+        '--minimal',
+        '-f',
+        'input.md',
+        '--json',
+      );
+      expect(run.status, run.stderr).toBe(0);
+      const rows = read(events)
+        .trim()
+        .split('\n')
+        .map((s) => JSON.parse(s));
+      const phases = rows.map(([stage]) => stage);
+      expect(phases).toEqual(
+        expect.arrayContaining([
+          '--version',
+          'help',
+          cmd === 'lms' ? 'ls' : 'list',
+          cmd === 'lms' ? 'chat' : 'run',
+        ]),
+      );
+      for (const [, path, leaked] of rows)
+        expect([path, leaked]).toEqual([join(cwd, 'alternate'), false]);
+    },
+  );
+
+  it('preserves complete 10 MiB reports for reuse and excludes clipped answers', () => {
+    setup({
+      a: profile("process.stdout.write('Ї'.repeat(5*1024*1024))"),
+      b: profile(),
+      c: profile(),
+      large: profile("process.stdout.write('a'.repeat(10*1024*1024+1))"),
+      judge: profile(`console.log(JSON.stringify({
+        synthesis:'Combined answer',
+        votes:['A','B','C'].map(id=>({id,scores:[6,7,8,9],why:'Evidence'}))
+      }))`),
+    });
+    const r = call('run', '-t', 'a,b,c,large', '-f', 'input.md', '--json');
+    expect(r.status, r.stderr).toBe(0);
+    const { tools } = JSON.parse(r.stdout);
+    expect(tools[0].status).toBe('success');
+    expect(tools[0].outputSha256).toBeTruthy();
+    expect(tools[3]).toMatchObject({ status: 'error', outputTruncated: true });
+    expect(tools[3].outputSha256).toBeUndefined();
+    const dir = dirname(tools[0].outputFile);
+    const preview = call('council', '-t', 'a,b,c', '--from', dir, '--json');
+    expect(preview.status, preview.stderr).toBe(0);
+    const invalid = call(
+      'council',
+      '-t',
+      'a,b,large',
+      '--from',
+      dir,
+      '--max-calls',
+      '3',
+    );
+    expect(invalid.status).toBe(1);
+    expect(read(events).trim().split('\n')).toHaveLength(4);
+    const vote = call(
+      'council',
+      '-t',
+      'a,b,c',
+      '--from',
+      dir,
+      '--judge',
+      'judge',
+      '--max-calls',
+      '1',
+      '--json',
+    );
+    expect(vote.status, vote.stderr).toBe(0);
+    expect(JSON.parse(vote.stdout)).toMatchObject({
+      status: 'success',
+      launchedCalls: 1,
+    });
   });
 
   it('preserves explicit repeats after the first overlap with a group', () => {
